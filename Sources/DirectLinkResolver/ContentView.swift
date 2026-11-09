@@ -654,7 +654,7 @@ private struct AddLinkBarView: View {
                         .foregroundStyle(detectedHost == .unknown ? .secondary : detectedHost.accentColor)
                         .frame(width: 18)
 
-                    TextField("Paste URL (Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch)…", text: $vm.urlInput)
+                    TextField("Paste link to download…", text: $vm.urlInput)
                         .textFieldStyle(.plain)
                         .font(.system(size: 13))
                         .focused($isFocused)
@@ -746,17 +746,17 @@ private struct MainListAreaView: View {
     var body: some View {
         if vm.filteredItems.isEmpty {
             ContentUnavailableView {
-                Label("No Direct Links Yet", systemImage: "link.badge.plus")
+                Label("No Links Added", systemImage: "link")
             } description: {
-                Text("Paste a URL from any of the 16 supported file hosts (Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch) to extract its direct download link or download with multi-threaded aria2c.")
+                Text("Paste or drop links here to resolve direct downloads.")
             } actions: {
-                HStack(spacing: 10) {
-                    Button("Paste from Clipboard") {
+                HStack(spacing: 12) {
+                    Button("Paste Link") {
                         vm.pasteAndResolveFromClipboard()
                     }
                     .buttonStyle(.borderedProminent)
 
-                    Button("Load Sample Links (14 Live Hosts)") {
+                    Button("Load Samples") {
                         let samples = [
                             "https://www.rootz.so/d/6Sjuy",
                             "https://send.now/cvd68s1h41ke",
@@ -963,7 +963,7 @@ private struct ResolvedFileRowView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "arrow.down.circle.fill")
-                            Text("Download (\(item.effectiveThreads)×)")
+                            Text("Download")
                         }
                         .font(.system(size: 11.5, weight: .medium))
                     }
@@ -1596,7 +1596,7 @@ private struct StatusBarView: View {
                 Circle()
                     .fill(solver.isBusy ? Color.orange : Color.green)
                     .frame(width: 7, height: 7)
-                Text(solver.isBusy ? solver.currentActivity : "Ready • aria2c Engine Available")
+                Text(solver.isBusy ? solver.currentActivity : "Ready")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
             }
@@ -1609,7 +1609,7 @@ private struct StatusBarView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "folder")
                         .font(.system(size: 11))
-                    Text("Save to: \(vm.downloadDirectory.lastPathComponent)")
+                    Text(vm.downloadDirectory.lastPathComponent)
                         .font(.system(size: 11.5))
                 }
                 .foregroundStyle(.secondary)
