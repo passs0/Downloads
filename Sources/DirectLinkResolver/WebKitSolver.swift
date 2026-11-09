@@ -1,0 +1,361 @@
+import AppKit
+import Foundation
+import SwiftUI
+import WebKit
+
+@MainActor
+final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
+    static let shared = WebKitSolver()
+
+    let webView: WKWebView
+    private var solverWindow: NSPanel!
+    @Published var currentActivity: String = "Idle"
+    @Published var isBusy: Bool = false
+
+    private var lockQueue: [CheckedContinuation<Void, Never>] = []
+    private var isLocked = false
+
+    override private init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let rect = NSRect(x: 0, y: 0, width: 520, height: 340)
+        let wv = WKWebView(frame: rect, configuration: config)
+        wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
+        self.webView = wv
+        super.init()
+        self.webView.navigationDelegate = self
+        setupSolverPanel(rect: rect)
+    }
+
+    private func setupSolverPanel(rect: NSRect) {
+        let panel = NSPanel(
+            contentRect: rect,
+            styleMask: [.titled, .closable, .utilityWindow],
+            backing: .buffered,
+            defer: false
+        )
+        panel.title = "Conduit — Security Challenge Verification"
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.isReleasedWhenClosed = false
+        panel.contentView = webView
+        if let screen = NSScreen.main {
+            let vf = screen.visibleFrame
+            let origin = NSPoint(x: vf.maxX - rect.width - 28, y: vf.minY + 28)
+            panel.setFrameOrigin(origin)
+        }
+        self.solverWindow = panel
+    }
+
+    private func showSolverWindow(title: String) {
+        solverWindow.title = title
+        if webView.superview !== solverWindow.contentView {
+            solverWindow.contentView = webView
+        }
+        solverWindow.makeKeyAndOrderFront(nil)
+    }
+
+    private func hideSolverWindow() {
+        solverWindow.orderOut(nil)
+    }
+
+    func toggleSolverWindow() {
+        if solverWindow.isVisible {
+            solverWindow.orderOut(nil)
+        } else {
+            solverWindow.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func acquireLock() async {
+        if !isLocked {
+            isLocked = true
+            isBusy = true
+            return
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            lockQueue.append(cont)
+        }
+    }
+
+    private func releaseLock() {
+        if !lockQueue.isEmpty {
+            let next = lockQueue.removeFirst()
+            next.resume()
+        } else {
+            isLocked = false
+            isBusy = false
+            currentActivity = "Idle"
+            hideSolverWindow()
+        }
+    }
+
+    private func sendTrustedClick(domX: Double, domY: Double) {
+        let bounds = webView.bounds
+        let height = bounds.height > 0 ? bounds.height : 340
+        let winY = height - CGFloat(domY)
+        let pt = NSPoint(x: CGFloat(domX), y: winY)
+        let winNum = solverWindow.windowNumber
+        let now = ProcessInfo.processInfo.systemUptime
+
+        if let move = NSEvent.mouseEvent(
+            with: .mouseMoved, location: pt, modifierFlags: [],
+            timestamp: now, windowNumber: winNum, context: nil,
+            eventNumber: 0, clickCount: 0, pressure: 0.0
+        ),
+        let down = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: pt, modifierFlags: [],
+            timestamp: now + 0.02, windowNumber: winNum, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 1.0
+        ),
+        let up = NSEvent.mouseEvent(
+            with: .leftMouseUp, location: pt, modifierFlags: [],
+            timestamp: now + 0.07, windowNumber: winNum, context: nil,
+            eventNumber: 1, clickCount: 1, pressure: 0.0
+        ) {
+            webView.mouseMoved(with: move)
+            webView.mouseDown(with: down)
+            webView.mouseUp(with: up)
+        }
+    }
+
+    private func evalJSON(_ js: String) async -> [String: Any]? {
+        await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(js) { res, _ in
+                if let str = res as? String,
+                   let data = str.data(using: .utf8),
+                   let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    continuation.resume(returning: dict)
+                } else {
+                    continuation.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    /// Generates a Cloudflare Turnstile token by loading a minimal shim with the target host's baseURL in an un-occluded panel.
+    func solveVikingTurnstile(pageURL: String, sitekey: String = "0x4AAAAAAAgbsMNBuk2d3Qp6", action: String? = nil) async throws -> String {
+        await acquireLock()
+        defer { releaseLock() }
+
+        currentActivity = "Verifying Turnstile Challenge…"
+        showSolverWindow(title: "Verifying Turnstile Challenge…")
+
+        let actionField = action.map { "action: \"\($0)\"," } ?? ""
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <head>
+        <meta charset="UTF-8">
+        <title>Turnstile Verification</title>
+        <style>
+            body { background: #1c1c1e; color: #f2f2f7; font-family: -apple-system, BlinkMacSystemFont, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; }
+            .card { background: #2c2c2e; padding: 24px 32px; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.3); text-align: center; }
+            h3 { margin: 0 0 14px 0; font-weight: 600; font-size: 14px; color: #ebebf5; }
+            p { margin: 10px 0 0 0; font-size: 11.5px; color: #8e8e93; }
+        </style>
+        <script>
+        window.TOKEN = "";
+        function cloudflareCallback(token) { window.TOKEN = token; }
+        function showCaptcha() {
+            turnstile.render("#captcha", {
+                sitekey: "\(sitekey)",
+                \(actionField)
+                theme: "dark",
+                callback: cloudflareCallback
+            });
+        }
+        </script>
+        <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=showCaptcha" defer></script>
+        </head>
+        <body>
+            <div class="card">
+                <h3>Cloudflare Turnstile Verification</h3>
+                <div id="captcha"></div>
+                <p>This window will close automatically once verified.</p>
+            </div>
+        </body>
+        </html>
+        """
+
+        guard let base = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.loadHTMLString(html, baseURL: base)
+
+        let checkJS = """
+        (function() {
+            var cap = document.getElementById("captcha");
+            var r = cap ? cap.getBoundingClientRect() : null;
+            return JSON.stringify({
+                token: window.TOKEN || "",
+                x: r ? r.left : 0,
+                y: r ? r.top : 0,
+                h: r ? r.height : 0
+            });
+        })()
+        """
+
+        for tick in 1...24 {
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            guard let info = await evalJSON(checkJS) else { continue }
+            if let token = info["token"] as? String, !token.isEmpty {
+                return token
+            }
+            if let h = info["h"] as? Double, h > 20,
+               let x = info["x"] as? Double, let y = info["y"] as? Double {
+                if tick % 2 == 0 {
+                    sendTrustedClick(domX: x + 28, domY: y + 32)
+                }
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for Cloudflare Turnstile token."
+        ])
+    }
+
+    /// Loads a FileDitch landing page in WebKit, solves Turnstile + Proof-of-Work, and extracts the signed download link.
+    func solveFileDitchPage(pageURL: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
+        await acquireLock()
+        defer { releaseLock() }
+
+        currentActivity = "Solving FileDitch Turnstile & Proof-of-Work…"
+        showSolverWindow(title: "Verifying FileDitch Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.load(URLRequest(url: url))
+
+        let checkJS = """
+        (function() {
+            var dl = document.querySelector("a.btn[download], a.btn-main[href], a[download][href], .controls a[href]");
+            var pow = document.querySelector(".verifying-overlay, form#pow-form");
+            var sizeEl = document.querySelector(".size, .file-size, .filesize");
+            var box = Array.from(document.querySelectorAll("div")).find(e => {
+                var r = e.getBoundingClientRect();
+                return r.height > 60 && r.height < 75 && r.top > 100 && r.top < 480;
+            });
+            var br = box ? box.getBoundingClientRect() : null;
+            return JSON.stringify({
+                title: document.title || "",
+                dl: dl ? (dl.href || "") : "",
+                size: sizeEl ? (sizeEl.innerText || "") : "",
+                hasPow: !!pow,
+                bx: br ? br.left : 0,
+                by: br ? br.top : 0,
+                bh: br ? br.height : 0
+            });
+        })()
+        """
+
+        for tick in 1...28 {
+            try await Task.sleep(nanoseconds: 1_300_000_000)
+            guard let info = await evalJSON(checkJS) else { continue }
+            let title = info["title"] as? String ?? ""
+            let dl = info["dl"] as? String ?? ""
+            let size = (info["size"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasPow = info["hasPow"] as? Bool ?? false
+
+            if hasPow {
+                currentActivity = "Computing FileDitch Proof-of-Work…"
+            }
+
+            if !dl.isEmpty && dl.hasPrefix("http") {
+                let cleanTitle = title.isEmpty || title.contains("Just a moment")
+                    ? ResolvedFileItem.inferFilename(from: pageURL)
+                    : title
+                return (directURL: dl, fileName: cleanTitle, sizeText: size.isEmpty ? "—" : size)
+            }
+
+            if let bh = info["bh"] as? Double, bh > 20,
+               let bx = info["bx"] as? Double, let by = info["by"] as? Double {
+                if tick % 2 == 0 {
+                    sendTrustedClick(domX: bx + 30, domY: by + 34)
+                }
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for FileDitch challenge to complete."
+        ])
+    }
+
+    /// Loads a Qiwi or MegaDB landing page in WebKit, solves Cloudflare/Turnstile challenges, and extracts the direct download URL and filename.
+    func solveQiwiOrMegaDBPage(pageURL: String, hostName: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
+        await acquireLock()
+        defer { releaseLock() }
+
+        currentActivity = "Solving \(hostName) challenge…"
+        showSolverWindow(title: "Verifying \(hostName) Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.load(URLRequest(url: url))
+
+        let checkJS = """
+        (function() {
+            var title = document.title || "";
+            var spyder = document.querySelector("a[href*='spyderrock.com'], a[href*='?pt='], a.btn-dow[href], a[download][href]");
+            var dl = spyder ? (spyder.href || "") : "";
+            var h1 = document.querySelector("h1, .page_MainHeading__32_22, .file-name");
+            var nameText = h1 ? (h1.innerText || "") : title;
+            var box = Array.from(document.querySelectorAll("div")).find(e => {
+                var r = e.getBoundingClientRect();
+                return r.height > 60 && r.height < 78 && r.top > 80 && r.top < 500;
+            });
+            var br = box ? box.getBoundingClientRect() : null;
+            return JSON.stringify({
+                title: title,
+                nameText: nameText,
+                dl: dl,
+                bx: br ? br.left : 0,
+                by: br ? br.top : 0,
+                bh: br ? br.height : 0
+            });
+        })()
+        """
+
+        for tick in 1...25 {
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            guard let info = await evalJSON(checkJS) else { continue }
+            let title = (info["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let nameText = (info["nameText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let dl = (info["dl"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if !dl.isEmpty && dl.hasPrefix("http") {
+                let cleanName = (!nameText.isEmpty && !nameText.lowercased().contains("just a moment"))
+                    ? nameText
+                    : ResolvedFileItem.inferFilename(from: dl)
+                return (directURL: dl, fileName: cleanName, sizeText: "—")
+            }
+
+            // Qiwi deterministic spyderrock.com URL once Cloudflare passes and title contains filename.ext
+            if hostName == "Qiwi",
+               !title.isEmpty,
+               !title.lowercased().contains("just a moment"),
+               !title.lowercased().contains("attention required") {
+                let cleanTitle = title.replacingOccurrences(of: " - Qiwi", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let ext = (cleanTitle as NSString).pathExtension
+                let fileID = url.lastPathComponent
+                if !ext.isEmpty && !fileID.isEmpty {
+                    let direct = "https://spyderrock.com/\(fileID).\(ext)"
+                    return (directURL: direct, fileName: cleanTitle, sizeText: "—")
+                }
+            }
+
+            if let bh = info["bh"] as? Double, bh > 20,
+               let bx = info["bx"] as? Double, let by = info["by"] as? Double {
+                if tick % 2 == 0 {
+                    sendTrustedClick(domX: bx + 30, domY: by + 34)
+                }
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for \(hostName) challenge to complete."
+        ])
+    }
+}

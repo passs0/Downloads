@@ -1,0 +1,1633 @@
+import AppKit
+import Foundation
+import SwiftUI
+
+@MainActor
+final class ResolverViewModel: ObservableObject {
+    @Published var items: [ResolvedFileItem] = []
+    @Published var selectedFilter: SidebarFilter = .all
+    @Published var selectedItemID: UUID?
+    @Published var urlInput: String = ""
+    @Published var passwordInput: String = ""
+    @Published var searchText: String = ""
+    @Published var showPasswordField: Bool = false
+    @Published var showInspector: Bool = true
+    @Published var statusBannerText: String?
+    @Published var downloadDirectory: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+
+    private var pollTask: Task<Void, Never>?
+
+    init() {
+        startProgressPollingLoop()
+    }
+
+    deinit {
+        pollTask?.cancel()
+    }
+
+    var filteredItems: [ResolvedFileItem] {
+        items.filter { item in
+            let matchesSidebar: Bool
+            switch selectedFilter {
+            case .all:
+                matchesSidebar = true
+            case .resolved:
+                matchesSidebar = item.status.isResolved
+            case .downloading:
+                switch item.downloadState {
+                case .starting, .downloading, .paused:
+                    matchesSidebar = true
+                default:
+                    matchesSidebar = false
+                }
+            case .completed:
+                if case .completed = item.downloadState {
+                    matchesSidebar = true
+                } else {
+                    matchesSidebar = false
+                }
+            case .resolving:
+                matchesSidebar = item.status.isResolving
+            case .failed:
+                if item.status.isFailed {
+                    matchesSidebar = true
+                } else if case .failed = item.downloadState {
+                    matchesSidebar = true
+                } else {
+                    matchesSidebar = false
+                }
+            case .host(let h):
+                matchesSidebar = item.host == h
+            }
+
+            guard matchesSidebar else { return false }
+            if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return true
+            }
+            let q = searchText.lowercased()
+            return item.fileName.lowercased().contains(q)
+                || item.sourceURL.lowercased().contains(q)
+                || item.directURL.lowercased().contains(q)
+                || item.host.rawValue.lowercased().contains(q)
+        }
+    }
+
+    var selectedItem: ResolvedFileItem? {
+        guard let id = selectedItemID else { return filteredItems.first }
+        return items.first(where: { $0.id == id })
+    }
+
+    func count(for filter: SidebarFilter) -> Int {
+        switch filter {
+        case .all:
+            return items.count
+        case .resolved:
+            return items.filter { $0.status.isResolved }.count
+        case .downloading:
+            return items.filter {
+                switch $0.downloadState {
+                case .starting, .downloading, .paused: return true
+                default: return false
+                }
+            }.count
+        case .completed:
+            return items.filter {
+                if case .completed = $0.downloadState { return true }
+                return false
+            }.count
+        case .resolving:
+            return items.filter { $0.status.isResolving }.count
+        case .failed:
+            return items.filter {
+                if $0.status.isFailed { return true }
+                if case .failed = $0.downloadState { return true }
+                return false
+            }.count
+        case .host(let h):
+            return items.filter { $0.host == h }.count
+        }
+    }
+
+    // MARK: - Link Resolution
+
+    func addAndResolveURLs(from rawText: String, password: String? = nil) {
+        let lines = rawText
+            .components(separatedBy: .newlines)
+            .flatMap { $0.components(separatedBy: .whitespaces) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { $0.hasPrefix("http://") || $0.hasPrefix("https://") }
+
+        guard !lines.isEmpty else { return }
+
+        var newItems: [ResolvedFileItem] = []
+        for urlStr in lines {
+            let host = SupportedHost.detect(from: urlStr)
+            let item = ResolvedFileItem(
+                sourceURL: urlStr,
+                host: host,
+                status: .resolving(step: "Queued…")
+            )
+            items.insert(item, at: 0)
+            newItems.append(item)
+        }
+
+        if selectedItemID == nil, let first = newItems.first {
+            selectedItemID = first.id
+        }
+
+        urlInput = ""
+
+        for item in newItems {
+            resolveSingleItem(item, password: password)
+        }
+    }
+
+    func pasteAndResolveFromClipboard() {
+        guard let str = NSPasteboard.general.string(forType: .string), !str.isEmpty else {
+            showToast("Clipboard does not contain any text")
+            return
+        }
+        let hasHTTP = str.contains("http://") || str.contains("https://")
+        if hasHTTP {
+            addAndResolveURLs(from: str, password: passwordInput.isEmpty ? nil : passwordInput)
+        } else {
+            urlInput = str
+        }
+    }
+
+    func retryItem(_ item: ResolvedFileItem) {
+        updateItem(id: item.id) {
+            $0.status = .resolving(step: "Retrying…")
+            $0.downloadState = .idle
+        }
+        if let updated = items.first(where: { $0.id == item.id }) {
+            resolveSingleItem(updated, password: passwordInput.isEmpty ? nil : passwordInput)
+        }
+    }
+
+    func retryAllFailed() {
+        let failed = items.filter { $0.status.isFailed }
+        for item in failed {
+            retryItem(item)
+        }
+    }
+
+    func removeItem(_ item: ResolvedFileItem) {
+        if let gid = item.downloadState.gid {
+            Task {
+                await Aria2DownloadManager.shared.cancelDownload(gid: gid)
+            }
+        }
+        items.removeAll { $0.id == item.id }
+        if selectedItemID == item.id {
+            selectedItemID = items.first?.id
+        }
+    }
+
+    func clearResolved() {
+        items.removeAll { $0.status.isResolved && !$0.downloadState.isActive }
+        if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
+            selectedItemID = items.first?.id
+        }
+    }
+
+    // MARK: - In-App aria2c Download Management
+
+    func startDownload(for item: ResolvedFileItem) {
+        guard item.status.isResolved, !item.directURL.isEmpty else { return }
+
+        updateItem(id: item.id) {
+            $0.downloadState = .starting
+        }
+
+        let targetDir = downloadDirectory
+        Task {
+            do {
+                let gid = try await Aria2DownloadManager.shared.startDownload(
+                    for: item,
+                    directory: targetDir
+                )
+                updateItem(id: item.id) {
+                    $0.downloadState = .downloading(
+                        gid: gid,
+                        completedBytes: 0,
+                        totalBytes: $0.sizeBytes ?? 0,
+                        speedBytesPerSec: 0,
+                        connections: $0.effectiveThreads
+                    )
+                }
+                showToast("Started aria2c download (\(item.effectiveThreads)× threads): \(item.fileName)")
+            } catch {
+                updateItem(id: item.id) {
+                    $0.downloadState = .failed(gid: nil, error: error.localizedDescription)
+                }
+                showToast("Download failed to start: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func downloadArchiveEntry(_ entry: ArchiveEntry, parent: ResolvedFileItem) {
+        let subItem = ResolvedFileItem(
+            sourceURL: parent.sourceURL,
+            host: parent.host,
+            fileName: entry.shortName,
+            sizeText: entry.formattedSize,
+            sizeBytes: entry.sizeBytes,
+            directURL: entry.directURL,
+            resumability: .resumable(maxThreads: 8),
+            status: .resolved
+        )
+        items.insert(subItem, at: 0)
+        selectedItemID = subItem.id
+        startDownload(for: subItem)
+    }
+
+    func pauseDownload(for item: ResolvedFileItem) {
+        guard let gid = item.downloadState.gid else { return }
+        Task {
+            do {
+                try await Aria2DownloadManager.shared.pauseDownload(gid: gid)
+                if case .downloading(_, let completed, let total, _, _) = item.downloadState {
+                    updateItem(id: item.id) {
+                        $0.downloadState = .paused(gid: gid, completedBytes: completed, totalBytes: total)
+                    }
+                }
+                showToast("Paused \(item.fileName)")
+            } catch {
+                showToast("Pause failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func resumeDownload(for item: ResolvedFileItem) {
+        guard let gid = item.downloadState.gid else {
+            startDownload(for: item)
+            return
+        }
+        Task {
+            do {
+                try await Aria2DownloadManager.shared.resumeDownload(gid: gid)
+                if case .paused(_, let completed, let total) = item.downloadState {
+                    updateItem(id: item.id) {
+                        $0.downloadState = .downloading(
+                            gid: gid,
+                            completedBytes: completed,
+                            totalBytes: total,
+                            speedBytesPerSec: 0,
+                            connections: $0.effectiveThreads
+                        )
+                    }
+                }
+                showToast("Resumed \(item.fileName)")
+            } catch {
+                startDownload(for: item)
+            }
+        }
+    }
+
+    func cancelDownload(for item: ResolvedFileItem) {
+        guard let gid = item.downloadState.gid else {
+            updateItem(id: item.id) { $0.downloadState = .idle }
+            return
+        }
+        Task {
+            await Aria2DownloadManager.shared.cancelDownload(gid: gid)
+            updateItem(id: item.id) {
+                $0.downloadState = .idle
+            }
+            showToast("Cancelled download for \(item.fileName)")
+        }
+    }
+
+    func revealInFinder(for item: ResolvedFileItem) {
+        if case .completed(let path) = item.downloadState, FileManager.default.fileExists(atPath: path) {
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            return
+        }
+        let candidate = downloadDirectory.appendingPathComponent(item.fileName)
+        if FileManager.default.fileExists(atPath: candidate.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([candidate])
+        } else {
+            NSWorkspace.shared.open(downloadDirectory)
+        }
+    }
+
+    func chooseDownloadDirectory() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose Download Folder"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = downloadDirectory
+
+        if panel.runModal() == .OK, let url = panel.url {
+            downloadDirectory = url
+            showToast("Download folder set to \(url.lastPathComponent)")
+        }
+    }
+
+    private func startProgressPollingLoop() {
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self else { break }
+                await self.pollActiveDownloads()
+            }
+        }
+    }
+
+    private func pollActiveDownloads() async {
+        let tracked = items.compactMap { item -> (UUID, String)? in
+            switch item.downloadState {
+            case .downloading(let gid, _, _, _, _), .paused(let gid, _, _):
+                return (item.id, gid)
+            default:
+                return nil
+            }
+        }
+
+        guard !tracked.isEmpty else { return }
+
+        for (id, gid) in tracked {
+            do {
+                let info = try await Aria2DownloadManager.shared.queryStatus(gid: gid)
+                updateItem(id: id) { item in
+                    let total = info.totalLength > 0 ? info.totalLength : (item.sizeBytes ?? 0)
+                    if total > 0 && item.sizeBytes == nil {
+                        item.sizeBytes = total
+                    }
+
+                    switch info.status {
+                    case "active", "waiting":
+                        item.downloadState = .downloading(
+                            gid: gid,
+                            completedBytes: info.completedLength,
+                            totalBytes: total,
+                            speedBytesPerSec: info.downloadSpeed,
+                            connections: max(1, info.connections)
+                        )
+                    case "paused":
+                        item.downloadState = .paused(
+                            gid: gid,
+                            completedBytes: info.completedLength,
+                            totalBytes: total
+                        )
+                    case "complete":
+                        let path = info.localPath ?? self.downloadDirectory.appendingPathComponent(item.fileName).path
+                        item.downloadState = .completed(localPath: path)
+                    case "error":
+                        let msg = info.errorMessage ?? "aria2c download error"
+                        item.downloadState = .failed(gid: gid, error: msg)
+                    case "removed":
+                        item.downloadState = .idle
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                // Keep existing state on transient RPC poll error
+            }
+        }
+    }
+
+    // MARK: - Clipboard & Notifications
+
+    func copyAllDirectLinks() {
+        let links = filteredItems
+            .filter { $0.status.isResolved && !$0.directURL.isEmpty }
+            .map { $0.directURL }
+        guard !links.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(links.joined(separator: "\n"), forType: .string)
+        showToast("Copied \(links.count) direct link\(links.count == 1 ? "" : "s") to clipboard")
+    }
+
+    func copyToClipboard(_ text: String, label: String = "Copied direct link") {
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        showToast(label)
+    }
+
+    func showToast(_ message: String) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
+            statusBannerText = message
+        }
+        Task {
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if statusBannerText == message {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    statusBannerText = nil
+                }
+            }
+        }
+    }
+
+    private func resolveSingleItem(_ item: ResolvedFileItem, password: String?) {
+        Task {
+            do {
+                let resolvedList = try await LinkResolverEngine.shared.resolve(
+                    item: item,
+                    password: password
+                ) { [weak self] stepText in
+                    self?.updateItem(id: item.id) {
+                        $0.status = .resolving(step: stepText)
+                    }
+                }
+
+                guard let first = resolvedList.first else {
+                    updateItem(id: item.id) {
+                        $0.status = .failed(error: "No files returned by host.")
+                    }
+                    return
+                }
+
+                updateItem(id: item.id) {
+                    $0 = first
+                }
+
+                if resolvedList.count > 1, let idx = items.firstIndex(where: { $0.id == item.id }) {
+                    for extra in resolvedList.dropFirst().reversed() {
+                        items.insert(extra, at: idx + 1)
+                    }
+                }
+            } catch {
+                updateItem(id: item.id) {
+                    $0.status = .failed(error: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    private func updateItem(id: UUID, transform: (inout ResolvedFileItem) -> Void) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        transform(&items[idx])
+    }
+}
+
+// MARK: - Main ContentView
+
+struct ContentView: View {
+    @StateObject private var vm = ResolverViewModel()
+    @ObservedObject private var solver = WebKitSolver.shared
+
+    var body: some View {
+        NavigationSplitView {
+            SidebarView(vm: vm)
+                .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 260)
+        } detail: {
+            ZStack {
+                VStack(spacing: 0) {
+                    AddLinkBarView(vm: vm)
+                    Divider()
+                    MainListAreaView(vm: vm)
+                    Divider()
+                    StatusBarView(vm: vm, solver: solver)
+                }
+                .background(Color(nsColor: .windowBackgroundColor))
+
+                if let banner = vm.statusBannerText {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                            Text(banner)
+                                .font(.system(size: 12.5, weight: .medium))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.regularMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5))
+                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .padding(.bottom, 42)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .inspector(isPresented: $vm.showInspector) {
+                FileDetailInspectorView(vm: vm, solver: solver)
+                    .inspectorColumnWidth(min: 295, ideal: 345, max: 450)
+            }
+            .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Search files or links")
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        vm.pasteAndResolveFromClipboard()
+                    } label: {
+                        Label("Paste Link", systemImage: "doc.on.clipboard")
+                    }
+                    .help("Paste URLs from clipboard and resolve immediately")
+
+                    Button {
+                        vm.copyAllDirectLinks()
+                    } label: {
+                        Label("Copy All", systemImage: "doc.on.doc")
+                    }
+                    .disabled(!vm.filteredItems.contains(where: { $0.status.isResolved }))
+                    .help("Copy all resolved direct download links")
+
+                    Button {
+                        vm.chooseDownloadDirectory()
+                    } label: {
+                        Label("Download Folder", systemImage: "folder.badge.gearshape")
+                    }
+                    .help("Choose download destination folder (currently: \(vm.downloadDirectory.path))")
+
+                    Button {
+                        vm.retryAllFailed()
+                    } label: {
+                        Label("Retry Failed", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(!vm.items.contains(where: { $0.status.isFailed }))
+                    .help("Retry all failed links")
+
+                    Button {
+                        vm.clearResolved()
+                    } label: {
+                        Label("Clear", systemImage: "trash")
+                    }
+                    .disabled(!vm.items.contains(where: { $0.status.isResolved }))
+                    .help("Remove resolved items from the list")
+
+                    Button {
+                        vm.showInspector.toggle()
+                    } label: {
+                        Label("Inspector", systemImage: "sidebar.right")
+                    }
+                    .help("Toggle File Inspector")
+                }
+            }
+        }
+        .frame(minWidth: 1000, minHeight: 620)
+    }
+}
+
+// MARK: - Sidebar View
+
+private struct SidebarView: View {
+    @ObservedObject var vm: ResolverViewModel
+
+    var body: some View {
+        List(selection: $vm.selectedFilter) {
+            Section("Library") {
+                sidebarRow(.all)
+                sidebarRow(.resolved)
+                sidebarRow(.downloading, accent: .blue)
+                sidebarRow(.completed, accent: .green)
+                sidebarRow(.resolving)
+                if vm.count(for: .failed) > 0 {
+                    sidebarRow(.failed, accent: .red)
+                }
+            }
+
+            Section("Hosts") {
+                ForEach([
+                    SupportedHost.gofile,
+                    .vikingfile,
+                    .pixeldrain,
+                    .buzzheavier,
+                    .fuckingfast,
+                    .datanodes,
+                    .dropdrive,
+                    .rootz,
+                    .sendcm,
+                    .akirabox,
+                    .krakenfiles,
+                    .qiwi,
+                    .megadb,
+                    .mediafire,
+                    .fichier,
+                    .fileditch
+                ]) { host in
+                    sidebarRow(.host(host), accent: host.accentColor)
+                }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    @ViewBuilder
+    private func sidebarRow(_ filter: SidebarFilter, accent: Color? = nil) -> some View {
+        let count = vm.count(for: filter)
+        NavigationLink(value: filter) {
+            HStack {
+                Label {
+                    Text(filter.title)
+                } icon: {
+                    Image(systemName: filter.symbol)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(accent ?? .accentColor)
+                }
+                Spacer()
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.secondary.opacity(0.14), in: Capsule())
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Top Add Link Bar
+
+private struct AddLinkBarView: View {
+    @ObservedObject var vm: ResolverViewModel
+    @FocusState private var isFocused: Bool
+
+    private var detectedHost: SupportedHost {
+        SupportedHost.detect(from: vm.urlInput)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: detectedHost == .unknown ? "link" : detectedHost.symbolName)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(detectedHost == .unknown ? .secondary : detectedHost.accentColor)
+                        .frame(width: 18)
+
+                    TextField("Paste URL (Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch)…", text: $vm.urlInput)
+                        .textFieldStyle(.plain)
+                        .font(.system(size: 13))
+                        .focused($isFocused)
+                        .onSubmit {
+                            submitURL()
+                        }
+
+                    if !vm.urlInput.isEmpty {
+                        if detectedHost != .unknown {
+                            Text(detectedHost.rawValue)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(detectedHost.accentColor)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(detectedHost.accentColor.opacity(0.12), in: Capsule())
+                        }
+
+                        Button {
+                            vm.urlInput = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.8)
+                )
+
+                Button {
+                    vm.showPasswordField.toggle()
+                } label: {
+                    Image(systemName: vm.showPasswordField ? "key.fill" : "key")
+                        .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
+                }
+                .buttonStyle(.bordered)
+                .help("Optional password for protected Gofile folders")
+
+                Button {
+                    submitURL()
+                } label: {
+                    Label("Resolve", systemImage: "arrow.down.forward.circle.fill")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .keyboardShortcut(.return, modifiers: [.command])
+            }
+
+            if vm.showPasswordField {
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.fill")
+                        .foregroundStyle(.secondary)
+                        .font(.system(size: 12))
+                    SecureField("Optional folder password (for password-protected Gofile links)", text: $vm.passwordInput)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 12))
+                        .frame(maxWidth: 360)
+                    Spacer()
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .background(.ultraThinMaterial)
+    }
+
+    private func submitURL() {
+        let trimmed = vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        vm.addAndResolveURLs(
+            from: trimmed,
+            password: vm.passwordInput.isEmpty ? nil : vm.passwordInput
+        )
+    }
+}
+
+// MARK: - Main List Area
+
+private struct MainListAreaView: View {
+    @ObservedObject var vm: ResolverViewModel
+
+    var body: some View {
+        if vm.filteredItems.isEmpty {
+            ContentUnavailableView {
+                Label("No Direct Links Yet", systemImage: "link.badge.plus")
+            } description: {
+                Text("Paste a URL from any of the 16 supported file hosts (Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch) to extract its direct download link or download with multi-threaded aria2c.")
+            } actions: {
+                HStack(spacing: 10) {
+                    Button("Paste from Clipboard") {
+                        vm.pasteAndResolveFromClipboard()
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Load Sample Links (14 Live Hosts)") {
+                        let samples = [
+                            "https://www.rootz.so/d/6Sjuy",
+                            "https://send.now/cvd68s1h41ke",
+                            "https://akirabox.to/QN9mEdoxoG6d/file",
+                            "https://krakenfiles.com/view/Hm5lju02Ip/file.html",
+                            "https://dropdrive.rip/d/OAPYhjme",
+                            "https://datanodes.to/7h9vfktkxs7z/Heart_of_the_Machine_--_fitgirl-repacks.site_--_.rar",
+                            "https://pixeldrain.com/u/avfaxQrs",
+                            "https://buzzheavier.com/lnh8rufua0v5",
+                            "https://fuckingfast.co/c7e1wxqxmhka#Heart_of_the_Machine_--_fitgirl-repacks",
+                            "https://www.mediafire.com/file/tqhbvlr6er260b5",
+                            "https://1fichier.com/?rtvqjhkg2nr6x6mo60pw",
+                            "https://vik1ngfile.site/f/t23iwYZakw",
+                            "https://gofile.io/d/BbNuGM",
+                            "https://fileditchfiles.st/alpha36/6b917f0787b8dae85053/game-silent.hill.townfall-%2894237%29.zip"
+                        ].joined(separator: "\n")
+                        vm.addAndResolveURLs(from: samples)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            List(selection: $vm.selectedItemID) {
+                ForEach(vm.filteredItems) { item in
+                    ResolvedFileRowView(item: item, vm: vm)
+                        .tag(item.id)
+                        .contextMenu {
+                            rowContextMenu(for: item)
+                        }
+                }
+            }
+            .listStyle(.inset(alternatesRowBackgrounds: true))
+        }
+    }
+
+    @ViewBuilder
+    private func rowContextMenu(for item: ResolvedFileItem) -> some View {
+        if item.status.isResolved {
+            Button {
+                vm.startDownload(for: item)
+            } label: {
+                Label("Download with aria2c (\(item.effectiveThreads)×)", systemImage: "arrow.down.circle")
+            }
+
+            Button {
+                vm.copyToClipboard(item.directURL, label: "Copied direct link for \(item.fileName)")
+            } label: {
+                Label("Copy Direct Link", systemImage: "doc.on.doc")
+            }
+
+            if let alt = item.alternateURL {
+                Button {
+                    vm.copyToClipboard(alt, label: "Copied redirect link")
+                } label: {
+                    Label("Copy Redirect Link", systemImage: "link")
+                }
+            }
+
+            Button {
+                vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
+            } label: {
+                Label("Copy curl Command", systemImage: "terminal")
+            }
+
+            Button {
+                vm.copyToClipboard(item.aria2Command, label: "Copied aria2c Command")
+            } label: {
+                Label("Copy aria2c Command", systemImage: "bolt.horizontal")
+            }
+
+            if let token = item.cookieToken {
+                Button {
+                    vm.copyToClipboard("accountToken=\(token)", label: "Copied accountToken cookie")
+                } label: {
+                    Label("Copy Gofile Cookie Header", systemImage: "key")
+                }
+            }
+
+            Divider()
+        }
+
+        Button {
+            vm.copyToClipboard(item.sourceURL, label: "Copied original source URL")
+        } label: {
+            Label("Copy Source URL", systemImage: "arrow.up.right.square")
+        }
+
+        Button {
+            vm.retryItem(item)
+        } label: {
+            Label("Re-Resolve Link", systemImage: "arrow.clockwise")
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            vm.removeItem(item)
+        } label: {
+            Label("Remove", systemImage: "trash")
+        }
+    }
+}
+
+// MARK: - Single Row View
+
+private struct ResolvedFileRowView: View {
+    let item: ResolvedFileItem
+    @ObservedObject var vm: ResolverViewModel
+    @State private var justCopied = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Image(nsImage: item.finderIcon)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 34, height: 34)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 7) {
+                        Text(item.fileName)
+                            .font(.system(size: 13, weight: .medium))
+                            .lineLimit(1)
+
+                        HostBadgeView(host: item.host)
+
+                        if item.status.isResolved {
+                            ResumabilityBadgeView(capability: item.resumability)
+                        }
+
+                        if !item.archiveEntries.isEmpty {
+                            Text("\(item.archiveEntries.count) files inside")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(Color.secondary.opacity(0.12), in: Capsule())
+                        }
+                    }
+
+                    switch item.status {
+                    case .queued:
+                        Text("Queued…")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+
+                    case .resolving(let step):
+                        HStack(spacing: 6) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(step)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                        }
+
+                    case .resolved:
+                        HStack(spacing: 6) {
+                            Text(item.sizeText)
+                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Text("•")
+                                .foregroundStyle(.quaternary)
+                            Text(item.directURL)
+                                .font(.system(size: 11.5, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+
+                    case .failed(let error):
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                                .font(.system(size: 11))
+                            Text(error)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                Spacer()
+
+                rowActionButtons
+            }
+
+            // Live aria2c Download Progress Row
+            downloadProgressSection
+        }
+        .padding(.vertical, 5)
+    }
+
+    @ViewBuilder
+    private var rowActionButtons: some View {
+        HStack(spacing: 6) {
+            if item.status.isResolved {
+                // Download Controls
+                switch item.downloadState {
+                case .idle:
+                    Button {
+                        vm.startDownload(for: item)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down.circle.fill")
+                            Text("Download (\(item.effectiveThreads)×)")
+                        }
+                        .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
+                    .controlSize(.small)
+                    .help(item.resumability.detailedDescription)
+
+                case .starting:
+                    HStack(spacing: 5) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("Starting aria2c…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+
+                case .downloading:
+                    if item.resumability.isResumable {
+                        Button {
+                            vm.pauseDownload(for: item)
+                        } label: {
+                            Image(systemName: "pause.fill")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help("Pause download (resumable)")
+                    }
+
+                    Button {
+                        vm.cancelDownload(for: item)
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Cancel download")
+
+                case .paused:
+                    Button {
+                        vm.resumeDownload(for: item)
+                    } label: {
+                        Label("Resume", systemImage: "play.fill")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
+
+                    Button {
+                        vm.cancelDownload(for: item)
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Cancel download")
+
+                case .completed:
+                    Button {
+                        vm.revealInFinder(for: item)
+                    } label: {
+                        Label("Show in Finder", systemImage: "folder.fill")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                case .failed:
+                    Button {
+                        vm.startDownload(for: item)
+                    } label: {
+                        Label("Retry Download", systemImage: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+
+                // Copy Link Button
+                Button {
+                    vm.copyToClipboard(item.directURL, label: "Copied direct link for \(item.fileName)")
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        justCopied = true
+                    }
+                    Task {
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        withAnimation(.easeInOut(duration: 0.15)) {
+                            justCopied = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: justCopied ? "checkmark" : "doc.on.doc")
+                        Text(justCopied ? "Copied" : "Copy Link")
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                }
+                .buttonStyle(.bordered)
+                .tint(justCopied ? .green : nil)
+                .controlSize(.small)
+
+                Menu {
+                    Button("Download with aria2c (\(item.effectiveThreads)× threads)") {
+                        vm.startDownload(for: item)
+                    }
+                    Button("Show Download Folder in Finder") {
+                        vm.revealInFinder(for: item)
+                    }
+                    Divider()
+                    Button("Copy Direct Link") {
+                        vm.copyToClipboard(item.directURL, label: "Copied direct link")
+                    }
+                    if let alt = item.alternateURL {
+                        Button("Copy Short Redirect Link") {
+                            vm.copyToClipboard(alt, label: "Copied redirect link")
+                        }
+                    }
+                    Divider()
+                    Button("Copy curl Command") {
+                        vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
+                    }
+                    Button("Copy aria2c Command") {
+                        vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
+                    }
+                    if let tok = item.cookieToken {
+                        Button("Copy Cookie (accountToken=\(tok))") {
+                            vm.copyToClipboard("accountToken=\(tok)", label: "Copied Gofile cookie")
+                        }
+                    }
+                    if !item.archiveEntries.isEmpty {
+                        Divider()
+                        Button("Copy All \(item.archiveEntries.count) Unpacked Archive Links") {
+                            let all = item.archiveEntries.map(\.directURL).joined(separator: "\n")
+                            vm.copyToClipboard(all, label: "Copied \(item.archiveEntries.count) archive file links")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .frame(width: 22)
+            } else if item.status.isFailed {
+                Button("Retry") {
+                    vm.retryItem(item)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var downloadProgressSection: some View {
+        switch item.downloadState {
+        case .idle, .starting:
+            EmptyView()
+
+        case .downloading(_, let completed, let total, let speed, let connections):
+            VStack(alignment: .leading, spacing: 3) {
+                if total > 0 {
+                    ProgressView(value: Double(completed), total: Double(total))
+                        .progressViewStyle(.linear)
+                        .tint(.blue)
+                } else {
+                    ProgressView()
+                        .progressViewStyle(.linear)
+                }
+
+                HStack(spacing: 10) {
+                    Label("\(connections) CN", systemImage: "bolt.horizontal.fill")
+                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.blue)
+
+                    Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.primary)
+
+                    let completedStr = ByteCountFormatter.string(fromByteCount: completed, countStyle: .file)
+                    let totalStr = total > 0 ? ByteCountFormatter.string(fromByteCount: total, countStyle: .file) : item.sizeText
+                    let pct = total > 0 ? String(format: "%.1f%%", (Double(completed) / Double(total)) * 100.0) : ""
+                    Text("\(completedStr) of \(totalStr) \(pct.isEmpty ? "" : "(\(pct))")")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+
+                    Spacer()
+
+                    if speed > 0 && total > completed {
+                        let remainingSecs = Int((total - completed) / speed)
+                        Text("ETA \(formatETA(remainingSecs))")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .padding(.leading, 46)
+            .padding(.top, 2)
+
+        case .paused(_, let completed, let total):
+            VStack(alignment: .leading, spacing: 3) {
+                if total > 0 {
+                    ProgressView(value: Double(completed), total: Double(total))
+                        .progressViewStyle(.linear)
+                        .tint(.orange)
+                }
+                HStack(spacing: 8) {
+                    Label("Paused (Resumable)", systemImage: "pause.circle.fill")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.orange)
+                    let completedStr = ByteCountFormatter.string(fromByteCount: completed, countStyle: .file)
+                    let totalStr = total > 0 ? ByteCountFormatter.string(fromByteCount: total, countStyle: .file) : item.sizeText
+                    Text("\(completedStr) / \(totalStr)")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .padding(.leading, 46)
+            .padding(.top, 2)
+
+        case .completed(let path):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.system(size: 11))
+                Text("Downloaded to \(URL(fileURLWithPath: path).lastPathComponent)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.green)
+                Spacer()
+            }
+            .padding(.leading, 46)
+
+        case .failed(_, let err):
+            HStack(spacing: 6) {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .foregroundStyle(.red)
+                    .font(.system(size: 11))
+                Text("Download failed: \(err)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.leading, 46)
+        }
+    }
+
+    private func formatETA(_ seconds: Int) -> String {
+        if seconds < 60 {
+            return "\(seconds)s"
+        } else if seconds < 3600 {
+            return String(format: "%dm %02ds", seconds / 60, seconds % 60)
+        } else {
+            return String(format: "%dh %02dm", seconds / 3600, (seconds % 3600) / 60)
+        }
+    }
+}
+
+// MARK: - Badges
+
+private struct HostBadgeView: View {
+    let host: SupportedHost
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: host.symbolName)
+                .font(.system(size: 9.5))
+            Text(host.rawValue)
+                .font(.system(size: 10.5, weight: .semibold))
+        }
+        .foregroundStyle(host.accentColor)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
+        .background(host.accentColor.opacity(0.12), in: Capsule())
+    }
+}
+
+private struct ResumabilityBadgeView: View {
+    let capability: ResumabilityCapability
+
+    var body: some View {
+        HStack(spacing: 3.5) {
+            Image(systemName: capability.symbolName)
+                .font(.system(size: 9.5))
+            Text(capability.badgeTitle)
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(capability.badgeColor)
+        .padding(.horizontal, 6.5)
+        .padding(.vertical, 2)
+        .background(capability.badgeColor.opacity(0.12), in: Capsule())
+        .help(capability.detailedDescription)
+    }
+}
+
+// MARK: - Right Inspector View
+
+private struct FileDetailInspectorView: View {
+    @ObservedObject var vm: ResolverViewModel
+    @ObservedObject var solver: WebKitSolver
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let item = vm.selectedItem {
+                    // Header Card
+                    HStack(spacing: 12) {
+                        Image(nsImage: item.finderIcon)
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 44, height: 44)
+
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(item.fileName)
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .textSelection(.enabled)
+                            HStack(spacing: 6) {
+                                HostBadgeView(host: item.host)
+                                Text(item.sizeText)
+                                    .font(.system(size: 12, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    if item.status.isResolved {
+                        // Resumability & Multi-Threaded Download Card
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Image(systemName: item.resumability.symbolName)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(item.resumability.badgeColor)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(item.resumability.isResumable ? "Resumable & Multi-Threaded" : "Single-Stream Only (Not Resumable)")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(item.resumability.badgeColor)
+                                    Text(item.resumability.detailedDescription)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+
+                            HStack(spacing: 8) {
+                                switch item.downloadState {
+                                case .idle, .failed:
+                                    Button {
+                                        vm.startDownload(for: item)
+                                    } label: {
+                                        Label("Download with aria2c (\(item.effectiveThreads)×)", systemImage: "arrow.down.circle.fill")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(.blue)
+
+                                case .starting:
+                                    HStack {
+                                        ProgressView().controlSize(.small)
+                                        Text("Launching aria2c RPC…")
+                                            .font(.system(size: 12))
+                                    }
+
+                                case .downloading(_, let completed, let total, let speed, let conn):
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        if total > 0 {
+                                            ProgressView(value: Double(completed), total: Double(total))
+                                                .tint(.blue)
+                                        }
+                                        HStack {
+                                            Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s • \(conn) threads")
+                                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                            Spacer()
+                                            if item.resumability.isResumable {
+                                                Button("Pause") { vm.pauseDownload(for: item) }
+                                                    .buttonStyle(.bordered)
+                                                    .controlSize(.small)
+                                            }
+                                            Button("Cancel") { vm.cancelDownload(for: item) }
+                                                .buttonStyle(.bordered)
+                                                .controlSize(.small)
+                                        }
+                                    }
+
+                                case .paused:
+                                    HStack {
+                                        Button {
+                                            vm.resumeDownload(for: item)
+                                        } label: {
+                                            Label("Resume Download", systemImage: "play.fill")
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(.orange)
+
+                                        Button("Cancel") {
+                                            vm.cancelDownload(for: item)
+                                        }
+                                        .buttonStyle(.bordered)
+                                    }
+
+                                case .completed:
+                                    Button {
+                                        vm.revealInFinder(for: item)
+                                    } label: {
+                                        Label("Show Downloaded File in Finder", systemImage: "folder.fill")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(.green)
+                                }
+                            }
+                        }
+                        .padding(11)
+                        .background(item.resumability.badgeColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(item.resumability.badgeColor.opacity(0.28), lineWidth: 0.8)
+                        )
+
+                        InspectorFieldBox(
+                            title: "Direct Download Link",
+                            subtitle: item.host.badgeNote,
+                            value: item.directURL,
+                            buttonTitle: "Copy Direct Link"
+                        ) {
+                            vm.copyToClipboard(item.directURL, label: "Copied direct link")
+                        }
+
+                        if let alt = item.alternateURL {
+                            InspectorFieldBox(
+                                title: "Alternate Redirect Link",
+                                subtitle: "Short download URL",
+                                value: alt,
+                                buttonTitle: "Copy Redirect"
+                            ) {
+                                vm.copyToClipboard(alt, label: "Copied redirect link")
+                            }
+                        }
+
+                        if let tok = item.cookieToken {
+                            InspectorFieldBox(
+                                title: "Required Cookie Header (Gofile)",
+                                subtitle: "Automatically passed by in-app aria2c downloader",
+                                value: "accountToken=\(tok)",
+                                buttonTitle: "Copy Cookie"
+                            ) {
+                                vm.copyToClipboard("accountToken=\(tok)", label: "Copied accountToken cookie")
+                            }
+                        }
+
+                        InspectorFieldBox(
+                            title: "Multi-Threaded Command (aria2c)",
+                            subtitle: "Configured for \(item.effectiveThreads)× connections + system DNS",
+                            value: item.aria2Command,
+                            buttonTitle: "Copy aria2c"
+                        ) {
+                            vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
+                        }
+
+                        InspectorFieldBox(
+                            title: "Terminal Command (curl)",
+                            subtitle: "Supports resume (-C -) and required headers",
+                            value: item.curlCommand,
+                            buttonTitle: "Copy curl"
+                        ) {
+                            vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
+                        }
+
+                        if !item.archiveEntries.isEmpty {
+                            Divider()
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Unpacked Archive Files (\(item.archiveEntries.count))")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Copy All") {
+                                        let all = item.archiveEntries.map(\.directURL).joined(separator: "\n")
+                                        vm.copyToClipboard(all, label: "Copied all \(item.archiveEntries.count) archive links")
+                                    }
+                                    .buttonStyle(.link)
+                                    .font(.system(size: 11.5, weight: .medium))
+                                }
+
+                                VStack(spacing: 4) {
+                                    ForEach(item.archiveEntries) { entry in
+                                        HStack(spacing: 8) {
+                                            VStack(alignment: .leading, spacing: 1) {
+                                                Text(entry.shortName)
+                                                    .font(.system(size: 11.5, weight: .medium))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Text(entry.formattedSize)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            Spacer()
+                                            Button {
+                                                vm.downloadArchiveEntry(entry, parent: item)
+                                            } label: {
+                                                Image(systemName: "arrow.down.circle")
+                                                    .font(.system(size: 12))
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .help("Download \(entry.shortName) with aria2c")
+
+                                            Button {
+                                                vm.copyToClipboard(entry.directURL, label: "Copied \(entry.shortName)")
+                                            } label: {
+                                                Image(systemName: "doc.on.doc")
+                                                    .font(.system(size: 11))
+                                            }
+                                            .buttonStyle(.borderless)
+                                            .help("Copy direct link for \(entry.shortName)")
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                    }
+                                }
+                            }
+                        }
+                    } else if case .resolving(let step) = item.status {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(step)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 8)
+                    } else if case .failed(let err) = item.status {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Resolution Failed", systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(.red)
+                                .font(.system(size: 12.5, weight: .semibold))
+                            Text(err)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                            Button("Retry Now") {
+                                vm.retryItem(item)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Source URL")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Text(item.sourceURL)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        if let md5 = item.md5Hash {
+                            Text("MD5: \(md5)")
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                                .textSelection(.enabled)
+                                .padding(.top, 2)
+                        }
+                    }
+                } else {
+                    ContentUnavailableView(
+                        "No Selection",
+                        systemImage: "sidebar.right",
+                        description: Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
+                    )
+                    .padding(.top, 40)
+                }
+            }
+            .padding(16)
+        }
+    }
+}
+
+private struct InspectorFieldBox: View {
+    let title: String
+    let subtitle: String
+    let value: String
+    let buttonTitle: String
+    let onCopy: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 12, weight: .semibold))
+                    Text(subtitle)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button(buttonTitle, action: onCopy)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+            }
+
+            Text(value)
+                .font(.system(size: 11, design: .monospaced))
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+                .lineLimit(4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5)
+                )
+        }
+    }
+}
+
+// MARK: - Bottom Status Bar
+
+private struct StatusBarView: View {
+    @ObservedObject var vm: ResolverViewModel
+    @ObservedObject var solver: WebKitSolver
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(solver.isBusy ? Color.orange : Color.green)
+                    .frame(width: 7, height: 7)
+                Text(solver.isBusy ? solver.currentActivity : "Ready • aria2c Engine Available")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            Button {
+                vm.chooseDownloadDirectory()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 11))
+                    Text("Save to: \(vm.downloadDirectory.lastPathComponent)")
+                        .font(.system(size: 11.5))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Click to change download folder (\(vm.downloadDirectory.path))")
+
+            Text("•")
+                .foregroundStyle(.quaternary)
+
+            let resolvedCount = vm.count(for: .resolved)
+            let totalCount = vm.count(for: .all)
+            Text("\(resolvedCount) of \(totalCount) resolved")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(.bar)
+    }
+}

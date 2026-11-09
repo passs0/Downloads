@@ -1,0 +1,1839 @@
+import CryptoKit
+import Foundation
+
+actor LinkResolverEngine {
+    static let shared = LinkResolverEngine()
+
+    private let chromeUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+
+    private var gofileTokens: [String] = [
+        "xzyRJtT8MQ9W7aI7T659VimNKi7Xs5kr",
+        "JW2rZB0GC2Rsw7CwScVZSMriPocMny54",
+        "Ek4z9o7K5e2fwPJFAywm6tOSD3T70dqg"
+    ]
+
+    private lazy var directSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        return URLSession(configuration: config)
+    }()
+
+    func resolve(
+        item: ResolvedFileItem,
+        password: String? = nil,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        switch item.host {
+        case .fichier:
+            return try await resolve1fichier(item: item, onProgress: onProgress)
+        case .vikingfile:
+            return try await resolveVikingFile(item: item, onProgress: onProgress)
+        case .pixeldrain:
+            return try await resolvePixeldrain(item: item, onProgress: onProgress)
+        case .buzzheavier:
+            return try await resolveBuzzheavier(item: item, onProgress: onProgress)
+        case .fuckingfast:
+            return try await resolveFuckingFast(item: item, onProgress: onProgress)
+        case .datanodes:
+            return try await resolveDataNodes(item: item, onProgress: onProgress)
+        case .dropdrive:
+            return try await resolveDropDrive(item: item, password: password, onProgress: onProgress)
+        case .rootz:
+            return try await resolveRootz(item: item, password: password, onProgress: onProgress)
+        case .sendcm:
+            return try await resolveSendCm(item: item, onProgress: onProgress)
+        case .akirabox:
+            return try await resolveAkiraBox(item: item, onProgress: onProgress)
+        case .krakenfiles:
+            return try await resolveKrakenFiles(item: item, onProgress: onProgress)
+        case .qiwi:
+            return try await resolveQiwi(item: item, onProgress: onProgress)
+        case .megadb:
+            return try await resolveMegaDB(item: item, onProgress: onProgress)
+        case .mediafire:
+            return try await resolveMediaFire(item: item, onProgress: onProgress)
+        case .gofile:
+            return try await resolveGofile(item: item, password: password, onProgress: onProgress)
+        case .fileditch:
+            return try await resolveFileDitch(item: item, onProgress: onProgress)
+        case .unknown:
+            throw NSError(domain: "LinkResolver", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch."
+            ])
+        }
+    }
+
+    // MARK: - 1fichier Resolver
+
+    private func resolve1fichier(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        await onProgress("Fetching file metadata from 1fichier…")
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+
+        var fileName = item.fileName
+        var sizeText = item.sizeText
+
+        var getReq = URLRequest(url: url)
+        getReq.httpMethod = "GET"
+        getReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        if let (getData, _) = try? await performRequest(getReq),
+           let getHTML = String(data: getData, encoding: .utf8) {
+            if let nameMatch = firstMatch(pattern: #"<span class="tier-name">([^<]+)</span>"#, in: getHTML) {
+                fileName = htmlDecode(nameMatch)
+            }
+            if let sizeMatch = firstMatch(pattern: #"<span class="tier-feat">([^<]+)</span>"#, in: getHTML) {
+                sizeText = htmlDecode(sizeMatch)
+            }
+        }
+
+        await onProgress("Bypassing countdown timer via direct POST…")
+        var postReq = URLRequest(url: url)
+        postReq.httpMethod = "POST"
+        postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        postReq.setValue(item.sourceURL, forHTTPHeaderField: "Referer")
+        postReq.setValue("https://1fichier.com", forHTTPHeaderField: "Origin")
+        postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        postReq.httpBody = Data()
+
+        let (postData, _) = try await performRequest(postReq)
+        guard let postHTML = String(data: postData, encoding: .utf8) else {
+            throw NSError(domain: "1fichier", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid response from 1fichier."
+            ])
+        }
+
+        let patterns = [
+            #"<a[^>]*href=["'](https?://[a-zA-Z0-9-]+\.1fichier\.com/[^"']+)["'][^>]*class=["'][^"']*btn-orange"#,
+            #"<a[^>]*class=["'][^"']*btn-orange[^"']*["'][^>]*href=["'](https?://[a-zA-Z0-9-]+\.1fichier\.com/[^"']+)["']"#,
+            #"href=["'](https?://[a-zA-Z0-9-]+-\d+\.1fichier\.com/[^"']+)["']"#
+        ]
+
+        var directLink: String?
+        for pat in patterns {
+            if let match = firstMatch(pattern: pat, in: postHTML), !match.contains("img.1fichier.com") {
+                directLink = htmlDecode(match)
+                break
+            }
+        }
+
+        guard let finalLink = directLink else {
+            throw NSError(domain: "1fichier", code: 429, userInfo: [
+                NSLocalizedDescriptionKey: "1fichier did not return a direct link (cooldown or invalid file)."
+            ])
+        }
+
+        var resolved = item
+        resolved.fileName = fileName
+        resolved.sizeText = sizeText
+        resolved.directURL = finalLink
+        resolved.refererURL = item.sourceURL
+        resolved.resumability = .singleStreamOnly(
+            reason: "1fichier free links are single-connection (1×) and single-use; pausing or opening multiple connections invalidates the token."
+        )
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - VikingFile Resolver
+
+    private func resolveVikingFile(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let normalizedURLString: String
+        if item.sourceURL.contains("vikingfile.com/f/") {
+            normalizedURLString = item.sourceURL.replacingOccurrences(of: "vikingfile.com/f/", with: "vik1ngfile.site/f/")
+        } else {
+            normalizedURLString = item.sourceURL
+        }
+
+        await onProgress("Solving Cloudflare Turnstile in WebKit…")
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: normalizedURLString,
+            sitekey: "0x4AAAAAAAgbsMNBuk2d3Qp6"
+        )
+
+        await onProgress("Exchanging Turnstile token for direct CDN link…")
+        let postData = try await postVikingTurnstileToken(pageURL: normalizedURLString, token: turnstileToken)
+
+        guard let json = try? JSONSerialization.jsonObject(with: postData) as? [String: Any] else {
+            throw NSError(domain: "VikingFile", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected response from VikingFile API."
+            ])
+        }
+
+        if let err = json["error"] as? String {
+            throw NSError(domain: "VikingFile", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "VikingFile error: \(err)"
+            ])
+        }
+
+        let directCDN = json["direct-link"] as? String
+        let redirectLink = json["link"] as? String
+        guard let primaryLink = directCDN ?? redirectLink else {
+            throw NSError(domain: "VikingFile", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No direct link found in VikingFile response."
+            ])
+        }
+
+        var fileName = item.fileName
+        if let urlObj = URL(string: primaryLink) {
+            let decodedName = urlObj.lastPathComponent.removingPercentEncoding ?? urlObj.lastPathComponent
+            if !decodedName.isEmpty {
+                fileName = decodedName
+            }
+        }
+
+        var entries: [ArchiveEntry] = []
+        var totalArchiveBytes: Int64 = 0
+        if let archiveBase = json["linkArchive"] as? String,
+           let filesArray = json["files"] as? [[String: Any]] {
+            for f in filesArray {
+                if let name = f["name"] as? String {
+                    let sz = (f["size"] as? NSNumber)?.int64Value ?? 0
+                    totalArchiveBytes += sz
+                    let encodedPath = name.components(separatedBy: "/").map {
+                        $0.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? $0
+                    }.joined(separator: "/")
+                    entries.append(ArchiveEntry(
+                        name: name,
+                        sizeBytes: sz,
+                        directURL: archiveBase + encodedPath
+                    ))
+                }
+            }
+        }
+
+        await onProgress("Verifying byte-range resume & size headers…")
+        let probe = await probeDirectURLHeaders(urlString: primaryLink)
+        let finalBytes = probe.contentLength ?? (totalArchiveBytes > 0 ? totalArchiveBytes : nil)
+        let sizeText = finalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeText = sizeText
+        resolved.sizeBytes = finalBytes
+        resolved.directURL = primaryLink
+        resolved.alternateURL = (directCDN != nil && redirectLink != nil) ? redirectLink : nil
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.archiveEntries = entries
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    private func postVikingTurnstileToken(pageURL: String, token: String) async throws -> Data {
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        if FileManager.default.isExecutableFile(atPath: pythonPath) {
+            let pyCode = """
+            import sys
+            from curl_cffi import requests
+            url = sys.argv[1]
+            tok = sys.argv[2]
+            r = requests.post(
+                url,
+                data={"cf-turnstile-response": tok},
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Origin": "https://vik1ngfile.site",
+                    "Referer": url
+                },
+                impersonate="chrome",
+                timeout=15
+            )
+            sys.stdout.write(r.text)
+            """
+            if let outData = try? await Task.detached(priority: .userInitiated, operation: { () throws -> Data in
+                let proc = Process()
+                proc.executableURL = URL(fileURLWithPath: pythonPath)
+                proc.arguments = ["-c", pyCode, pageURL, token]
+                let pipe = Pipe()
+                proc.standardOutput = pipe
+                proc.standardError = Pipe()
+                try proc.run()
+                proc.waitUntilExit()
+                return pipe.fileHandleForReading.readDataToEndOfFile()
+            }).value, !outData.isEmpty {
+                return outData
+            }
+        }
+
+        guard let url = URL(string: pageURL) else { throw URLError(.badURL) }
+        var postReq = URLRequest(url: url)
+        postReq.httpMethod = "POST"
+        postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        postReq.setValue("https://vik1ngfile.site", forHTTPHeaderField: "Origin")
+        postReq.setValue(pageURL, forHTTPHeaderField: "Referer")
+        let encodedToken = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? token
+        postReq.httpBody = "cf-turnstile-response=\(encodedToken)".data(using: .utf8)
+        let (data, _) = try await performRequest(postReq)
+        return data
+    }
+
+    // MARK: - FileDitch Resolver
+
+    private func resolveFileDitch(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        await onProgress("Solving FileDitch Turnstile & Proof-of-Work in WebKit…")
+        let result = try await WebKitSolver.shared.solveFileDitchPage(pageURL: item.sourceURL)
+
+        await onProgress("Probing storage node for size & resume support…")
+        let probe = await probeDirectURLHeaders(urlString: result.directURL)
+        let finalBytes = probe.contentLength
+        let sizeText = finalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? result.sizeText
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? result.fileName
+        resolved.sizeText = sizeText
+        resolved.sizeBytes = finalBytes
+        resolved.directURL = result.directURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 4)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Gofile Resolver
+
+    private func computeGofileWT(token: String) -> String {
+        let timeSlot = Int(Date().timeIntervalSince1970) / 14400
+        let raw = "\(chromeUA)::en-US::\(token)::\(timeSlot)::12af056dacea0b"
+        let digest = SHA256.hash(data: Data(raw.utf8))
+        return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func resolveGofile(
+        item: ResolvedFileItem,
+        password: String?,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let contentID = url.lastPathComponent
+        guard !contentID.isEmpty && contentID != "d" else {
+            throw NSError(domain: "Gofile", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Gofile URL. Expected https://gofile.io/d/<id>"
+            ])
+        }
+
+        await onProgress("Authenticating guest session with Gofile API…")
+
+        if let items = try? await resolveGofileViaURLSession(sourceItem: item, contentID: contentID, password: password) {
+            return items
+        }
+
+        await onProgress("Routing Gofile API request via en0 interface…")
+        return try await resolveGofileViaHelper(sourceItem: item, contentID: contentID, password: password)
+    }
+
+    private func resolveGofileViaURLSession(
+        sourceItem: ResolvedFileItem,
+        contentID: String,
+        password: String?
+    ) async throws -> [ResolvedFileItem] {
+        var query = "page=1&pageSize=100&sortField=name&sortDirection=1"
+        if let pwd = password, !pwd.isEmpty {
+            let hash = SHA256.hash(data: Data(pwd.utf8)).map { String(format: "%02x", $0) }.joined()
+            query += "&password=\(hash)"
+        }
+        guard let apiURL = URL(string: "https://api.gofile.io/contents/\(contentID)?\(query)") else {
+            throw URLError(.badURL)
+        }
+
+        var candidateTokens = gofileTokens
+        if let accURL = URL(string: "https://api.gofile.io/accounts") {
+            var accReq = URLRequest(url: accURL)
+            accReq.httpMethod = "POST"
+            accReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            accReq.setValue("https://gofile.io", forHTTPHeaderField: "Origin")
+            accReq.setValue("https://gofile.io/", forHTTPHeaderField: "Referer")
+            if let (accData, _) = try? await directSession.data(for: accReq),
+               let accJSON = try? JSONSerialization.jsonObject(with: accData) as? [String: Any],
+               accJSON["status"] as? String == "ok",
+               let dataDict = accJSON["data"] as? [String: Any],
+               let newTok = dataDict["token"] as? String {
+                candidateTokens.insert(newTok, at: 0)
+                gofileTokens.insert(newTok, at: 0)
+                if let webURL = URL(string: "https://api.gofile.io/accounts/website") {
+                    var webReq = URLRequest(url: webURL)
+                    webReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+                    webReq.setValue("Bearer \(newTok)", forHTTPHeaderField: "Authorization")
+                    webReq.setValue("https://gofile.io", forHTTPHeaderField: "Origin")
+                    webReq.setValue("https://gofile.io/", forHTTPHeaderField: "Referer")
+                    _ = try? await directSession.data(for: webReq)
+                }
+            }
+        }
+
+        for tok in candidateTokens {
+            let wt = computeGofileWT(token: tok)
+            var req = URLRequest(url: apiURL)
+            req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            req.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
+            req.setValue("en-US", forHTTPHeaderField: "X-BL")
+            req.setValue(wt, forHTTPHeaderField: "X-Website-Token")
+            req.setValue("https://gofile.io", forHTTPHeaderField: "Origin")
+            req.setValue("https://gofile.io/", forHTTPHeaderField: "Referer")
+
+            let (data, _) = try await directSession.data(for: req)
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  json["status"] as? String == "ok",
+                  let dataDict = json["data"] as? [String: Any] else {
+                continue
+            }
+
+            return parseGofileChildren(sourceItem: sourceItem, dataDict: dataDict, token: tok)
+        }
+
+        throw NSError(domain: "Gofile", code: 502, userInfo: [
+            NSLocalizedDescriptionKey: "Direct Gofile connection failed; falling back to en0 NAT64."
+        ])
+    }
+
+    private func resolveGofileViaHelper(
+        sourceItem: ResolvedFileItem,
+        contentID: String,
+        password: String?
+    ) async throws -> [ResolvedFileItem] {
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let scriptDir = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link"
+        guard FileManager.default.fileExists(atPath: pythonPath) else {
+            throw NSError(domain: "Gofile", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Could not reach api.gofile.io directly."
+            ])
+        }
+
+        let inlinePy = """
+        import sys, json
+        sys.path.insert(0, "\(scriptDir)")
+        import run
+        gf = run.GoFile()
+        data = gf.fetch_content_data("\(contentID)", \(password != nil && !password!.isEmpty ? "\"\(password!)\"" : "None"))
+        print("GOFILE_JSON_START")
+        print(json.dumps({"token": gf.token, "response": data}))
+        """
+
+        let output = try await Task.detached(priority: .userInitiated) { () -> String in
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: pythonPath)
+            proc.arguments = ["-c", inlinePy]
+            let pipe = Pipe()
+            proc.standardOutput = pipe
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            return String(data: data, encoding: .utf8) ?? ""
+        }.value
+
+        guard let markerRange = output.range(of: "GOFILE_JSON_START") else {
+            throw NSError(domain: "Gofile", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to fetch Gofile contents."
+            ])
+        }
+        let jsonPart = output[markerRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let jsonData = jsonPart.data(using: .utf8),
+              let wrapper = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+              let tok = wrapper["token"] as? String,
+              let resp = wrapper["response"] as? [String: Any],
+              resp["status"] as? String == "ok",
+              let dataDict = resp["data"] as? [String: Any] else {
+            throw NSError(domain: "Gofile", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Gofile API returned an error or rate limit."
+            ])
+        }
+
+        return parseGofileChildren(sourceItem: sourceItem, dataDict: dataDict, token: tok)
+    }
+
+    private func parseGofileChildren(
+        sourceItem: ResolvedFileItem,
+        dataDict: [String: Any],
+        token: String
+    ) -> [ResolvedFileItem] {
+        var results: [ResolvedFileItem] = []
+
+        if let children = dataDict["children"] as? [String: Any] {
+            let sortedChildren = children.values.compactMap { $0 as? [String: Any] }.sorted {
+                ($0["name"] as? String ?? "") < ($1["name"] as? String ?? "")
+            }
+            for child in sortedChildren {
+                guard (child["type"] as? String) == "file",
+                      let link = child["link"] as? String else { continue }
+                let name = child["name"] as? String ?? sourceItem.fileName
+                let sizeBytes = (child["size"] as? NSNumber)?.int64Value ?? 0
+                let md5 = child["md5"] as? String
+
+                let item = ResolvedFileItem(
+                    id: results.isEmpty ? sourceItem.id : UUID(),
+                    sourceURL: sourceItem.sourceURL,
+                    host: .gofile,
+                    fileName: name,
+                    sizeText: sizeBytes > 0 ? ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file) : "—",
+                    sizeBytes: sizeBytes > 0 ? sizeBytes : nil,
+                    directURL: link,
+                    cookieToken: token,
+                    md5Hash: md5,
+                    refererURL: "https://gofile.io/",
+                    resumability: .resumable(maxThreads: 8),
+                    status: .resolved,
+                    addedAt: sourceItem.addedAt
+                )
+                results.append(item)
+            }
+        } else if let link = dataDict["link"] as? String {
+            let name = dataDict["name"] as? String ?? sourceItem.fileName
+            let sizeBytes = (dataDict["size"] as? NSNumber)?.int64Value ?? 0
+            let md5 = dataDict["md5"] as? String
+            var item = sourceItem
+            item.fileName = name
+            item.sizeBytes = sizeBytes > 0 ? sizeBytes : nil
+            item.sizeText = sizeBytes > 0 ? ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file) : "—"
+            item.directURL = link
+            item.cookieToken = token
+            item.md5Hash = md5
+            item.refererURL = "https://gofile.io/"
+            item.resumability = .resumable(maxThreads: 8)
+            item.status = .resolved
+            results.append(item)
+        }
+
+        return results
+    }
+
+    // MARK: - Pixeldrain Resolver
+
+    private func resolvePixeldrain(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+
+        // Check if this is a Pixeldrain list/folder (/l/<listID>)
+        if let lIndex = pathParts.firstIndex(of: "l"), lIndex + 1 < pathParts.count {
+            let listID = pathParts[lIndex + 1]
+            await onProgress("Fetching Pixeldrain folder list (\(listID))…")
+            guard let listAPI = URL(string: "https://pixeldrain.com/api/list/\(listID)") else {
+                throw URLError(.badURL)
+            }
+            var req = URLRequest(url: listAPI)
+            req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            let (data, _) = try await performRequest(req)
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let files = json["files"] as? [[String: Any]], !files.isEmpty else {
+                throw NSError(domain: "Pixeldrain", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: "Pixeldrain list not found or empty."
+                ])
+            }
+
+            var results: [ResolvedFileItem] = []
+            for f in files {
+                guard let fid = f["id"] as? String else { continue }
+                let name = f["name"] as? String ?? fid
+                let sizeBytes = (f["size"] as? NSNumber)?.int64Value ?? 0
+                let sha256 = f["hash_sha256"] as? String
+                let direct = "https://pixeldrain.com/api/file/\(fid)?download"
+                let entry = ResolvedFileItem(
+                    id: results.isEmpty ? item.id : UUID(),
+                    sourceURL: "https://pixeldrain.com/u/\(fid)",
+                    host: .pixeldrain,
+                    fileName: name,
+                    sizeText: sizeBytes > 0 ? ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file) : "—",
+                    sizeBytes: sizeBytes > 0 ? sizeBytes : nil,
+                    directURL: direct,
+                    md5Hash: sha256,
+                    resumability: .resumable(maxThreads: 8),
+                    status: .resolved,
+                    addedAt: item.addedAt
+                )
+                results.append(entry)
+            }
+            return results
+        }
+
+        // Single file (/u/<id> or /api/file/<id>)
+        let fileID: String
+        if let uIndex = pathParts.firstIndex(of: "u"), uIndex + 1 < pathParts.count {
+            fileID = pathParts[uIndex + 1]
+        } else if let fIndex = pathParts.firstIndex(of: "file"), fIndex + 1 < pathParts.count {
+            fileID = pathParts[fIndex + 1]
+        } else if let last = pathParts.last, !last.isEmpty {
+            fileID = last
+        } else {
+            throw NSError(domain: "Pixeldrain", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Could not extract file ID from Pixeldrain URL."
+            ])
+        }
+
+        await onProgress("Querying Pixeldrain API for \(fileID)…")
+        guard let infoURL = URL(string: "https://pixeldrain.com/api/file/\(fileID)/info") else {
+            throw URLError(.badURL)
+        }
+        var req = URLRequest(url: infoURL)
+        req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        let (data, _) = try await performRequest(req)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "Pixeldrain", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid JSON response from Pixeldrain API."
+            ])
+        }
+        if let success = json["success"] as? Bool, !success {
+            let msg = json["message"] as? String ?? "Pixeldrain file not found."
+            throw NSError(domain: "Pixeldrain", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: msg
+            ])
+        }
+
+        let name = json["name"] as? String ?? item.fileName
+        let sizeBytes = (json["size"] as? NSNumber)?.int64Value
+        let sha256 = json["hash_sha256"] as? String
+        let directURL = "https://pixeldrain.com/api/file/\(fileID)?download"
+
+        var resolved = item
+        resolved.fileName = name
+        resolved.sizeBytes = sizeBytes
+        resolved.sizeText = sizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = directURL
+        resolved.md5Hash = sha256
+        resolved.resumability = .resumable(maxThreads: 8)
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Buzzheavier Resolver
+
+    private func resolveBuzzheavier(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        await onProgress("Fetching signed HTMX download token from Buzzheavier…")
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from urllib.parse import urlparse
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        parsed = urlparse(url)
+        base = f"{parsed.scheme}://{parsed.netloc}"
+        s = requests.Session(impersonate="chrome")
+        r = s.get(url, timeout=15)
+        html = r.text
+
+        name = None
+        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
+        if m_title:
+            name = m_title.group(1).strip()
+
+        md5 = None
+        m_md5 = re.search(r"MD5:</strong><code[^>]*>([a-fA-F0-9]{32})</code>", html, re.I)
+        if m_md5:
+            md5 = m_md5.group(1).strip()
+
+        m_hx = re.search(r'hx-get="(/[^"]+/download(?:\\?[^"]*)?)"', html)
+        dl_path = m_hx.group(1) if m_hx else parsed.path.rstrip("/") + "/download"
+        dl_url = base + dl_path
+
+        r_dl = s.get(
+            dl_url,
+            headers={
+                "HX-Request": "true",
+                "HX-Current-URL": url,
+                "Referer": url
+            },
+            timeout=15
+        )
+        direct = r_dl.headers.get("hx-redirect") or r_dl.headers.get("HX-Redirect")
+        print(json.dumps({"name": name, "md5": md5, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var md5Hash: String?
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("just a moment") {
+                fileName = htmlDecode(n)
+            }
+            md5Hash = json["md5"] as? String
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty, finalDirect != cleanURL else {
+            throw NSError(domain: "Buzzheavier", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Buzzheavier did not return an HX-Redirect direct link."
+            ])
+        }
+
+        await onProgress("Verifying Buzzheavier CDN byte-range & file size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.md5Hash = md5Hash
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - FuckingFast Resolver
+
+    private func resolveFuckingFast(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let rawURL = item.sourceURL
+        let cleanURL = rawURL.components(separatedBy: "#").first ?? rawURL
+        guard let parsed = URL(string: cleanURL) else {
+            throw URLError(.badURL)
+        }
+
+        // If already a dl.fuckingfast.co direct URL
+        if parsed.host?.lowercased() == "dl.fuckingfast.co" {
+            let probe = await probeDirectURLHeaders(urlString: cleanURL)
+            var resolved = item
+            resolved.fileName = probe.fileName ?? item.fileName
+            resolved.sizeBytes = probe.contentLength
+            resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+            resolved.directURL = cleanURL
+            resolved.resumability = .resumable(maxThreads: 8)
+            resolved.status = .resolved
+            return [resolved]
+        }
+
+        await onProgress("Requesting direct CDN link from FuckingFast…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from urllib.parse import urlparse
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        parsed = urlparse(url)
+        path = parsed.path.strip("/")
+        file_id = path[2:].split("/", 1)[0] if path.startswith("f/") else path.split("/", 1)[0]
+        base = f"{parsed.scheme}://{parsed.netloc}"
+
+        s = requests.Session(impersonate="chrome")
+        r = s.get(url, timeout=15)
+        html = r.text
+
+        name = None
+        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
+        if m_title:
+            name = m_title.group(1).strip()
+
+        size_label = None
+        m_size = re.search(r"Size:\\s*([0-9.,]+\\s*[KMGT]?i?B)", html, re.I)
+        if m_size:
+            size_label = m_size.group(1).strip()
+
+        direct = None
+        m_win = re.search(r'window\\.open\\(["\\x27](https?://[^"\\x27]+/dl/[^"\\x27]+)["\\x27]', html)
+        if m_win:
+            direct = m_win.group(1)
+        else:
+            r_go = s.post(
+                f"{base}/f/{file_id}/go",
+                headers={
+                    "HX-Request": "true",
+                    "HX-Current-URL": url,
+                    "Referer": url,
+                    "Origin": base
+                },
+                timeout=15
+            )
+            direct = r_go.headers.get("hx-redirect") or r_go.headers.get("HX-Redirect")
+
+        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var fallbackSize = item.sizeText
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("just a moment") {
+                fileName = htmlDecode(n)
+            }
+            if let sz = json["size_label"] as? String, !sz.isEmpty {
+                fallbackSize = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "FuckingFast", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "FuckingFast did not return a direct dl.fuckingfast.co link."
+            ])
+        }
+
+        await onProgress("Probing dl.fuckingfast.co CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - MediaFire Resolver
+
+    private func resolveMediaFire(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        await onProgress("Resolving MediaFire download link…")
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import base64, json, re, sys
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        s = requests.Session(impersonate="chrome")
+
+        # 1. Check if URL redirects immediately (Direct Download enabled on file)
+        r = s.get(url, allow_redirects=False, timeout=15)
+        if r.status_code in (301, 302, 303, 307, 308):
+            loc = r.headers.get("location", "")
+            if "download" in loc and "mediafire.com" in loc:
+                print(json.dumps({"direct": loc}))
+                sys.exit(0)
+
+        # Follow to landing page if needed
+        if r.status_code in (301, 302, 303, 307, 308):
+            r = s.get(url, allow_redirects=True, timeout=15)
+
+        html = r.text
+        name = None
+        m_title = re.search(r"<div class=\\"filename\\">([^<]+)</div>", html) or re.search(r"<title>([^<]+)</title>", html)
+        if m_title:
+            t = m_title.group(1).strip()
+            if t != "File sharing and storage made simple":
+                name = t
+
+        # 2. Check classic #downloadButton href or data-scrambled-url
+        direct = None
+        m_scram = re.search(r'data-scrambled-url="([A-Za-z0-9+/=]+)"', html)
+        if m_scram:
+            try:
+                direct = base64.b64decode(m_scram.group(1)).decode("utf-8")
+            except Exception:
+                pass
+
+        if not direct:
+            m_href = re.search(r'href="(https?://download[0-9]*\\.mediafire\\.com/[^"]+)"', html)
+            if m_href:
+                direct = m_href.group(1)
+
+        # 3. Check 2026 #deferredDownloadButton JWT security_token
+        if not direct:
+            m_jwt = re.search(r'data-security-token="(eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)"', html)
+            if m_jwt:
+                r_dl = s.post(
+                    "https://www.mediafire.com/download_link.php",
+                    data={"security_token": m_jwt.group(1)},
+                    headers={"X-Requested-With": "XMLHttpRequest", "Referer": url},
+                    timeout=15
+                )
+                try:
+                    j = r_dl.json()
+                    direct = j.get("download_url")
+                except Exception:
+                    pass
+
+        print(json.dumps({"name": name, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "MediaFire", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Could not extract a direct MediaFire download URL (file may be removed or private)."
+            ])
+        }
+
+        await onProgress("Probing MediaFire storage node for size & resume support…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        // Fallback filename from URL path if still generic
+        if let urlObj = URL(string: finalDirect) {
+            let lastComp = urlObj.lastPathComponent.removingPercentEncoding ?? urlObj.lastPathComponent
+            if !lastComp.isEmpty && lastComp != "file" {
+                fileName = probe.fileName ?? lastComp
+            }
+        }
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - DataNodes Resolver
+
+    private func resolveDataNodes(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        await onProgress("Solving DataNodes Turnstile challenge…")
+
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: "https://datanodes.to/download",
+            sitekey: "0x4AAAAAAD8U9nktqncPIkBM"
+        )
+
+        await onProgress("Completing DataNodes 5s countdown & token exchange…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys, time
+        from urllib.parse import unquote, urlparse
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        tok = sys.argv[2]
+        path_parts = [p for p in urlparse(url).path.split("/") if p]
+        file_code = path_parts[0] if path_parts else ""
+
+        s = requests.Session(impersonate="chrome")
+        r0 = s.get(url, timeout=15)
+
+        form_m = re.search(r'<form[^>]*id="downloadForm"[^>]*>(.*?)</form>', r0.text, re.S)
+        form_html = form_m.group(1) if form_m else r0.text
+        fname_m = re.search(r'name="fname"\\s+value="([^"]+)"', form_html)
+        fname = fname_m.group(1) if fname_m else (path_parts[1] if len(path_parts) > 1 else file_code)
+
+        r1 = s.post(
+            r0.url,
+            data={
+                "op": "download1",
+                "usr_login": "",
+                "id": file_code,
+                "fname": fname,
+                "referer": "",
+                "method_free": "Free Download >>"
+            },
+            headers={"Referer": r0.url, "Origin": "https://datanodes.to"},
+            timeout=15
+        )
+
+        rand_m = re.search(r'rand="([^"]+)"', r1.text)
+        rand_val = rand_m.group(1) if rand_m else ""
+        dl_m = re.search(r'dl-token="([^"]+)"', r1.text)
+        dl_tok = dl_m.group(1) if dl_m else ""
+
+        size_label = None
+        m_og = re.search(r'<meta property="og:title" content="[^"]*\\(([^)]+)\\)">', r1.text)
+        if m_og:
+            size_label = m_og.group(1).strip()
+
+        time.sleep(5.2)
+
+        r2 = s.post(
+            r0.url,
+            data={
+                "op": "download2",
+                "id": file_code,
+                "rand": rand_val,
+                "referer": r0.url,
+                "method_free": "Free Download >>",
+                "method_premium": "",
+                "g_captch__a": "1",
+                "dl_token": dl_tok,
+                "cf-turnstile-response": tok
+            },
+            headers={
+                "Referer": r0.url,
+                "Origin": "https://datanodes.to",
+                "X-Dn-Dl": "1"
+            },
+            allow_redirects=False,
+            timeout=15
+        )
+
+        direct = None
+        try:
+            j = r2.json()
+            if j.get("url"):
+                direct = unquote(j["url"])
+        except Exception:
+            pass
+
+        print(json.dumps({"name": fname, "size_label": size_label, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var fallbackSize = item.sizeText
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, turnstileToken]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            if let sz = json["size_label"] as? String, !sz.isEmpty {
+                fallbackSize = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "DataNodes", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "DataNodes did not return a direct download URL."
+            ])
+        }
+
+        await onProgress("Probing DataNodes storage server for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: "https://datanodes.to/download")
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.refererURL = "https://datanodes.to/download"
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - DropDrive Resolver
+
+    private func resolveDropDrive(
+        item: ResolvedFileItem,
+        password: String?,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        let shortCode = pathParts.last ?? ""
+        guard !shortCode.isEmpty && shortCode != "d" else {
+            throw NSError(domain: "DropDrive", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid DropDrive URL. Expected https://dropdrive.rip/d/<id>"
+            ])
+        }
+
+        // Extract ?pwd= query param if present, otherwise use password field
+        var pwd = password ?? ""
+        if pwd.isEmpty, let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           let qPwd = comps.queryItems?.first(where: { $0.name == "pwd" })?.value {
+            pwd = qPwd
+        }
+
+        await onProgress("Solving DropDrive Turnstile verification…")
+        let canonicalPageURL = "https://dropdrive.rip/d/\(shortCode)"
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: canonicalPageURL,
+            sitekey: "0x4AAAAAAFWGUrSlc_hijW0Z"
+        )
+
+        await onProgress("Requesting 24-hour signed token from DropDrive API…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, sys
+        from curl_cffi import requests
+
+        short_code = sys.argv[1]
+        tok = sys.argv[2]
+        pwd = sys.argv[3]
+
+        s = requests.Session(impersonate="chrome")
+        q = f"?view=1&pwd={pwd}" if pwd else "?view=1"
+        info = s.get(f"https://dropdrive.rip/api/files/{short_code}{q}", timeout=15).json()
+        if info.get("error"):
+            print(json.dumps({"error": info["error"]}))
+            sys.exit(0)
+
+        fid = info["id"]
+        name = info.get("name") or info.get("originalName")
+        size = info.get("size")
+
+        s.post(
+            "https://dropdrive.rip/api/files/download-verification",
+            json={"turnstile_token": tok},
+            timeout=15
+        )
+
+        dl = s.post(
+            f"https://dropdrive.rip/api/files/{fid}/token",
+            json={"pwd": pwd, "storageServerId": None, "purpose": "download"},
+            timeout=15
+        ).json()
+
+        print(json.dumps({
+            "name": name,
+            "size": size,
+            "direct": dl.get("downloadUrl"),
+            "error": dl.get("error")
+        }))
+        """
+
+        var fileName = item.fileName
+        var sizeBytes: Int64?
+        var directURL: String?
+        var apiError: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [shortCode, turnstileToken, pwd]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let err = json["error"] as? String, !err.isEmpty {
+                apiError = err
+            }
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = n
+            }
+            if let sz = (json["size"] as? NSNumber)?.int64Value, sz > 0 {
+                sizeBytes = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "DropDrive", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: apiError ?? "DropDrive did not return a downloadUrl."
+            ])
+        }
+
+        await onProgress("Verifying DropDrive CDN byte-range support…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: canonicalPageURL)
+        let finalBytes = sizeBytes ?? probe.contentLength
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = finalBytes
+        resolved.sizeText = finalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.refererURL = canonicalPageURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Rootz Resolver
+
+    private func resolveRootz(
+        item: ResolvedFileItem,
+        password: String?,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        let shortCode = pathParts.last ?? ""
+        guard !shortCode.isEmpty && shortCode != "d" && shortCode != "download" else {
+            throw NSError(domain: "Rootz", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Rootz URL. Expected https://www.rootz.so/d/<id>"
+            ])
+        }
+
+        await onProgress("Resolving Rootz Alcyone CDN redirect…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from urllib.parse import parse_qs, unquote, urlparse
+        from curl_cffi import requests
+
+        short_code = sys.argv[1]
+        pwd = sys.argv[2]
+        s = requests.Session(impersonate="chrome")
+
+        page_url = f"https://www.rootz.so/d/{short_code}"
+        r_page = s.get(page_url, timeout=15)
+        name = None
+        m_title = re.search(r"<title>([^<]+)</title>", r_page.text, re.I)
+        if m_title:
+            t = m_title.group(1).strip()
+            if "rootz" not in t.lower() and "404" not in t.lower():
+                name = t
+
+        dl_token = ""
+        if pwd:
+            r_ver = s.post(
+                "https://www.rootz.so/api/files/verify-download",
+                json={"shortId": short_code, "password": pwd},
+                timeout=15
+            ).json()
+            dl_token = r_ver.get("token") or ""
+
+        proxy_url = f"https://www.rootz.so/api/files/proxy-download/{short_code}"
+        if dl_token:
+            proxy_url += f"?download_token={dl_token}"
+
+        r_dl = s.get(proxy_url, headers={"Referer": page_url}, allow_redirects=False, timeout=15)
+        direct = r_dl.headers.get("Location") or r_dl.headers.get("location")
+        if direct and not name:
+            qs = parse_qs(urlparse(direct).query)
+            if "filename" in qs and qs["filename"]:
+                name = unquote(qs["filename"][0])
+
+        print(json.dumps({"name": name, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [shortCode, password ?? ""]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "Rootz", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Rootz did not return a direct Alcyone CDN link (file may be removed or password-protected)."
+            ])
+        }
+
+        await onProgress("Probing Rootz CDN for byte-range & file size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: "https://www.rootz.so/d/\(shortCode)")
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.refererURL = "https://www.rootz.so/d/\(shortCode)"
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Send.cm / Send.now Resolver
+
+    private func resolveSendCm(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        let fileCode = pathParts.first ?? ""
+        guard !fileCode.isEmpty else {
+            throw NSError(domain: "Send.cm", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Send.cm / Send.now URL."
+            ])
+        }
+
+        await onProgress("Exchanging Send.now download token for direct stream…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from urllib.parse import unquote, urlparse
+        from curl_cffi import requests
+
+        code = sys.argv[1]
+        page_url = f"https://send.now/{code}"
+        s = requests.Session(impersonate="chrome")
+        r0 = s.get(page_url, timeout=15)
+        html = r0.text
+
+        rand_m = re.search(r'name="rand"\\s+value="([^"]*)"', html)
+        rand_val = rand_m.group(1) if rand_m else ""
+
+        sha_m = re.search(r'title="SHA-256:\\s*([a-fA-F0-9]{64})"', html)
+        sha256 = sha_m.group(1) if sha_m else None
+
+        name = None
+        m_modal = re.search(r'<h6 class="modal-title" id="qr">([^<]+)</h6>', html)
+        if m_modal:
+            name = m_modal.group(1).strip()
+
+        size_label = None
+        m_btn = re.search(r'id="downloadbtn"[^>]*>.*?Download\\s*\\[([^\\]]+)\\]', html, re.S)
+        if m_btn:
+            size_label = m_btn.group(1).strip()
+
+        r_dl = s.post(
+            r0.url,
+            data={
+                "op": "download2",
+                "id": code,
+                "rand": rand_val,
+                "referer": "",
+                "method_free": "",
+                "method_premium": ""
+            },
+            headers={"Referer": r0.url, "Origin": "https://send.now"},
+            allow_redirects=False,
+            timeout=15
+        )
+        direct = r_dl.headers.get("Location") or r_dl.headers.get("location")
+        if direct and not name:
+            name = unquote(urlparse(direct).path.split("/")[-1])
+
+        print(json.dumps({"name": name, "size_label": size_label, "sha256": sha256, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var fallbackSize = item.sizeText
+        var sha256Hash: String?
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [fileCode]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            if let sz = json["size_label"] as? String, !sz.isEmpty {
+                fallbackSize = sz
+            }
+            sha256Hash = json["sha256"] as? String
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "Send.cm", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Send.now did not return a direct datatransfer.to stream URL."
+            ])
+        }
+
+        await onProgress("Probing datatransfer.to CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: "https://send.now/\(fileCode)")
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.md5Hash = sha256Hash
+        resolved.refererURL = "https://send.now/\(fileCode)"
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - AkiraBox Resolver
+
+    private func resolveAkiraBox(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let url = URL(string: item.sourceURL) else {
+            throw URLError(.badURL)
+        }
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        let fileID: String
+        if let fIdx = pathParts.firstIndex(of: "files"), fIdx + 1 < pathParts.count {
+            fileID = pathParts[fIdx + 1]
+        } else {
+            fileID = pathParts.first ?? ""
+        }
+        guard !fileID.isEmpty else {
+            throw NSError(domain: "AkiraBox", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid AkiraBox URL. Expected https://akirabox.to/<id>/file"
+            ])
+        }
+
+        let canonicalPageURL = "https://akirabox.to/\(fileID)/file"
+        await onProgress("Solving AkiraBox Turnstile verification…")
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: canonicalPageURL,
+            sitekey: "0x4AAAAAAFCEoSHFCWK4n32K",
+            action: "download"
+        )
+
+        await onProgress("Requesting signed storage URL from AkiraBox API…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from curl_cffi import requests
+
+        fid = sys.argv[1]
+        tok = sys.argv[2]
+        page_url = f"https://akirabox.to/{fid}/file"
+        s = requests.Session(impersonate="chrome")
+        r0 = s.get(page_url, timeout=15)
+        html = r0.text
+
+        name = None
+        m_og = re.search(r'<meta property="og:title" content="([^"]+)"', html)
+        if m_og:
+            name = m_og.group(1).strip()
+
+        size_bytes = None
+        m_sz = re.search(r'\\\\"size\\\\":(\\d+),\\\\"kind\\\\":\\\\"file\\\\"', html)
+        if m_sz:
+            size_bytes = int(m_sz.group(1))
+
+        r_dl = s.post(
+            f"https://akirabox.to/api/files/{fid}/download",
+            json={"captcha": tok},
+            headers={"Referer": page_url, "Origin": "https://akirabox.to"},
+            timeout=15
+        ).json()
+
+        print(json.dumps({
+            "name": name,
+            "size": size_bytes,
+            "direct": r_dl.get("url"),
+            "error": r_dl.get("error")
+        }))
+        """
+
+        var fileName = item.fileName
+        var sizeBytes: Int64?
+        var directURL: String?
+        var apiError: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [fileID, turnstileToken]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let err = json["error"] as? String, !err.isEmpty {
+                apiError = err
+            }
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            if let sz = (json["size"] as? NSNumber)?.int64Value, sz > 0 {
+                sizeBytes = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "AkiraBox", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: apiError ?? "AkiraBox did not return a signed download URL."
+            ])
+        }
+
+        await onProgress("Probing AkiraBox storage node for byte-range support…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: canonicalPageURL)
+        let finalBytes = sizeBytes ?? probe.contentLength
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = finalBytes
+        resolved.sizeText = finalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.refererURL = canonicalPageURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - KrakenFiles Resolver
+
+    private func resolveKrakenFiles(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        await onProgress("Solving KrakenFiles Turnstile challenge…")
+        let turnstileToken = try? await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: cleanURL,
+            sitekey: "0x4AAAAAAB4S-Cq-7quNHQy8"
+        )
+
+        await onProgress("Exchanging KrakenFiles token for krakencloud.net CDN link…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        tok = sys.argv[2]
+        s = requests.Session(impersonate="chrome")
+        r0 = s.get(url, timeout=15)
+        html = r0.text
+
+        name = None
+        m_name = re.search(r'<h5 class="file-name">([^<]+)</h5>', html)
+        if m_name:
+            name = m_name.group(1).strip()
+
+        size_label = None
+        m_sz = re.search(r'<div class="lead-text">File size</div>\\s*<div class="sub-text">([^<]+)</div>', html)
+        if m_sz:
+            size_label = m_sz.group(1).strip()
+
+        dl_tok_m = re.search(r'id="dl-token"[^>]*value="([^"]+)"|name="token"\\s+value="([^"]+)"', html)
+        dl_tok = (dl_tok_m.group(1) or dl_tok_m.group(2)) if dl_tok_m else ""
+
+        action_m = re.search(r'id="dl-form"[^>]*action="([^"]+)"|action="(/download/[^"]+)"', html)
+        action_path = (action_m.group(1) or action_m.group(2)) if action_m else ""
+
+        direct = None
+        if action_path and dl_tok:
+            post_data = {"token": dl_tok}
+            if tok:
+                post_data["cf-turnstile-response"] = tok
+            r_dl = s.post(
+                "https://krakenfiles.com" + action_path,
+                data=post_data,
+                headers={
+                    "Referer": url,
+                    "Origin": "https://krakenfiles.com",
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Hash": action_path.split("/")[-1]
+                },
+                timeout=15
+            )
+            try:
+                j = r_dl.json()
+                direct = j.get("url")
+            except Exception:
+                pass
+
+        # Fallback to embedded krakencloud.net media source if present
+        if not direct:
+            m_src = re.search(r'<source\\s+src="(https?://[^"]*krakencloud\\.net/[^"]+)"', html)
+            if m_src:
+                direct = m_src.group(1)
+
+        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var fallbackSize = item.sizeText
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, turnstileToken ?? ""]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            if let sz = json["size_label"] as? String, !sz.isEmpty {
+                fallbackSize = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "KrakenFiles", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "KrakenFiles did not return a direct krakencloud.net URL."
+            ])
+        }
+
+        await onProgress("Probing krakencloud.net CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Qiwi Resolver
+
+    private func resolveQiwi(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let parsed = URL(string: cleanURL) else {
+            throw URLError(.badURL)
+        }
+
+        // If already a direct spyderrock.com link
+        if parsed.host?.lowercased().contains("spyderrock.com") == true {
+            let probe = await probeDirectURLHeaders(urlString: cleanURL)
+            var resolved = item
+            resolved.fileName = probe.fileName ?? item.fileName
+            resolved.sizeBytes = probe.contentLength
+            resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+            resolved.directURL = cleanURL
+            resolved.resumability = probe.acceptsRanges
+                ? .resumable(maxThreads: 8)
+                : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+            resolved.status = .resolved
+            return [resolved]
+        }
+
+        await onProgress("Resolving Qiwi spyderrock.com direct link…")
+        let result = try await WebKitSolver.shared.solveQiwiOrMegaDBPage(pageURL: cleanURL, hostName: "Qiwi")
+
+        await onProgress("Probing spyderrock.com CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: result.directURL, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? result.fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? result.sizeText
+        resolved.directURL = result.directURL
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - MegaDB Resolver
+
+    private func resolveMegaDB(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        await onProgress("Checking MegaDB download page…")
+
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import json, re, sys
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        s = requests.Session(impersonate="chrome")
+        r = s.get(url, timeout=15)
+        html = r.text
+
+        name = None
+        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
+        if m_title:
+            name = m_title.group(1).replace(" - MegaDB", "").strip()
+
+        direct = None
+        m_pt = re.search(r'href="(https?://[^"]*megadb\\.net/[^"]*\\?pt=[^"]+)"', html)
+        if m_pt:
+            direct = m_pt.group(1)
+
+        print(json.dumps({"name": name, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("404") {
+                fileName = htmlDecode(n)
+            }
+            directURL = json["direct"] as? String
+        }
+
+        if directURL == nil || directURL?.isEmpty == true {
+            await onProgress("Solving MegaDB interactive challenge in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveQiwiOrMegaDBPage(pageURL: cleanURL, hostName: "MegaDB")
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = wkResult.fileName
+            }
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "MegaDB", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "MegaDB did not return a direct download URL."
+            ])
+        }
+
+        await onProgress("Probing MegaDB storage server for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 4)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    private func runPythonScript(pythonPath: String, code: String, args: [String]) async throws -> Data {
+        try await Task.detached(priority: .userInitiated) {
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: pythonPath)
+            proc.arguments = ["-c", code] + args
+            let outPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            return outPipe.fileHandleForReading.readDataToEndOfFile()
+        }.value
+    }
+
+    // MARK: - Probe Direct URL Headers (Accept-Ranges & Content-Length)
+
+    private func probeDirectURLHeaders(urlString: String, referer: String? = nil) async -> (acceptsRanges: Bool, contentLength: Int64?, fileName: String?) {
+        guard let url = URL(string: urlString) else {
+            return (true, nil, nil)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "HEAD"
+        req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        if let ref = referer {
+            req.setValue(ref, forHTTPHeaderField: "Referer")
+        }
+        req.timeoutInterval = 8
+
+        var acceptRanges = false
+        var contentLen: Int64?
+        var dispositionFilename: String?
+
+        if let (_, resp) = try? await performRequest(req),
+           let http = resp as? HTTPURLResponse {
+            acceptRanges = (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
+            if let clStr = http.value(forHTTPHeaderField: "Content-Length"), let cl = Int64(clStr), cl > 0 {
+                contentLen = cl
+            } else if http.expectedContentLength > 0 {
+                contentLen = http.expectedContentLength
+            }
+            dispositionFilename = extractDispositionFilename(from: http)
+        }
+
+        // Many CDNs (e.g. Buzzheavier ts.buzzheavier.com, FuckingFast dl.fuckingfast.co) omit Content-Length / Accept-Ranges on HEAD,
+        // but return 206 Partial Content + Content-Range: bytes 0-0/TOTAL on a 1-byte Range GET.
+        if !acceptRanges || contentLen == nil {
+            var rangeReq = URLRequest(url: url)
+            rangeReq.httpMethod = "GET"
+            rangeReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            rangeReq.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+            if let ref = referer {
+                rangeReq.setValue(ref, forHTTPHeaderField: "Referer")
+            }
+            rangeReq.timeoutInterval = 8
+
+            if let ( bytes, resp) = try? await directSession.bytes(for: rangeReq),
+               let http = resp as? HTTPURLResponse {
+                bytes.task.cancel()
+                if http.statusCode == 206 || (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes") {
+                    acceptRanges = true
+                }
+                if let cr = http.value(forHTTPHeaderField: "Content-Range"),
+                   let totalStr = firstMatch(pattern: #"/([0-9]+)\s*$"#, in: cr),
+                   let total = Int64(totalStr), total > 0 {
+                    contentLen = total
+                } else if contentLen == nil, let clStr = http.value(forHTTPHeaderField: "Content-Length"), let cl = Int64(clStr), cl > 1 {
+                    contentLen = cl
+                }
+                if dispositionFilename == nil {
+                    dispositionFilename = extractDispositionFilename(from: http)
+                }
+            }
+        }
+
+        return (acceptRanges, contentLen, dispositionFilename)
+    }
+
+    private func extractDispositionFilename(from http: HTTPURLResponse) -> String? {
+        guard let cd = http.value(forHTTPHeaderField: "Content-Disposition") else { return nil }
+        if let utf8Fn = firstMatch(pattern: #"filename\*=UTF-8''([^;]+)"#, in: cd) {
+            let trimmed = utf8Fn.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            return trimmed.removingPercentEncoding ?? trimmed
+        }
+        if let fn = firstMatch(pattern: #"filename=["']?([^"';]+)["']?"#, in: cd) {
+            let trimmed = fn.trimmingCharacters(in: CharacterSet(charactersIn: "\"' "))
+            return trimmed.removingPercentEncoding ?? trimmed
+        }
+        return nil
+    }
+
+    // MARK: - Networking & Parsing Helpers
+
+    private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        do {
+            return try await directSession.data(for: request)
+        } catch {
+            return try await URLSession.shared.data(for: request)
+        }
+    }
+
+    private func firstMatch(pattern: String, in text: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+            return nil
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, options: [], range: range),
+              match.numberOfRanges > 1,
+              let groupRange = Range(match.range(at: 1), in: text) else {
+            return nil
+        }
+        return String(text[groupRange])
+    }
+
+    private func htmlDecode(_ string: String) -> String {
+        string
+            .replacingOccurrences(of: "&amp;", with: "&")
+            .replacingOccurrences(of: "&quot;", with: "\"")
+            .replacingOccurrences(of: "&#39;", with: "'")
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
