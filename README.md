@@ -37,9 +37,20 @@ A native macOS SwiftUI direct-link resolver and multi-threaded `aria2c` download
 - `aria2` (`brew install aria2`)
 - Python 3 with `curl_cffi` (`pip install curl_cffi`)
 
-### Build `.app` Bundle
+### Build `.app` Bundle & `.dmg`
 ```bash
+# Build .app
 ./build_app.sh
 cp -R build/Conduit.app /Applications/Conduit.app
 open /Applications/Conduit.app
+
+# Package distributable macOS DMG
+./create_dmg.sh 1.0.0
+# Outputs: dist/Conduit-1.0.0.dmg
 ```
+
+## GitHub Actions & Releases
+
+A GitHub Actions CI workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) is included.
+- On push to `main` or pull requests, it automatically builds the project and uploads the DMG artifact for verification.
+- On pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`), it automatically creates a GitHub Release and attaches the packaged `Conduit-1.0.0.dmg`.

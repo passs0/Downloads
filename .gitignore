@@ -1,6 +1,7 @@
 # Swift Package Manager & Xcode build artifacts
 .build/
 build/
+dist/
 .swiftpm/
 *.xcodeproj
 *.xcworkspace
