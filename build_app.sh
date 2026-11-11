@@ -25,6 +25,7 @@ if [ -d "assets/Conduit.icon.xcassets" ] && xcrun actool --version >/dev/null 2>
         --platform macosx \
         --minimum-deployment-target 14.0 \
         --app-icon Conduit \
+        --output-partial-info-plist /tmp/conduit_partial.plist \
         --output-format human-readable-text || true
 fi
 
