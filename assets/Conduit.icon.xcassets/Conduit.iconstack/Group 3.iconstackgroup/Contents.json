@@ -5,7 +5,7 @@
   },
   "layers" : [
     {
-      "filename" : "2.1 _ layer.iconstacklayer"
+      "filename" : "2.1 _ layer 2.iconstacklayer"
     }
   ],
   "properties" : {
@@ -143,9 +143,9 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "depth" : 0,
-          "enabled" : false,
-          "strength" : 0.5
+          "depth" : 0.2715625,
+          "enabled" : true,
+          "strength" : 0.0712109375
         }
       },
       {
@@ -153,9 +153,9 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "depth" : 0,
-          "enabled" : false,
-          "strength" : 0.5
+          "depth" : 0.2715625,
+          "enabled" : true,
+          "strength" : 0.0712109375
         }
       },
       {
@@ -163,9 +163,9 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "depth" : 0,
-          "enabled" : false,
-          "strength" : 0.5
+          "depth" : 0.2715625,
+          "enabled" : true,
+          "strength" : 0.0712109375
         }
       },
       {
@@ -173,9 +173,9 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "depth" : 0,
-          "enabled" : false,
-          "strength" : 0.5
+          "depth" : 0.2715625,
+          "enabled" : true,
+          "strength" : 0.0712109375
         }
       }
     ],

@@ -18,6 +18,16 @@ if [ -f "AppIcon.icns" ]; then
     cp "AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
 
+if [ -d "assets/Conduit.icon.xcassets" ] && xcrun actool --version >/dev/null 2>&1; then
+    echo "🎨 Compiling dynamic multi-appearance iconstack into Assets.car..."
+    xcrun actool "assets/Conduit.icon.xcassets" \
+        --compile "$APP_DIR/Contents/Resources" \
+        --platform macosx \
+        --minimum-deployment-target 14.0 \
+        --app-icon Conduit \
+        --output-format human-readable-text || true
+fi
+
 cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,6 +39,8 @@ cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
     <string>Conduit</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>Conduit</string>
     <key>CFBundleIdentifier</key>
     <string>com.conduit.app</string>
     <key>CFBundleInfoDictionaryVersion</key>

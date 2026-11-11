@@ -5,7 +5,7 @@
   },
   "layers" : [
     {
-      "filename" : "3.2 _ layer.iconstacklayer"
+      "filename" : "3.2 _ layer 2.iconstacklayer"
     }
   ],
   "properties" : {
@@ -14,25 +14,25 @@
         "icon-studio-appearance" : "unspecified",
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
-        "value" : "multiply"
+        "value" : "soft-light"
       },
       {
         "icon-studio-appearance" : "light",
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
-        "value" : "multiply"
+        "value" : "soft-light"
       },
       {
         "icon-studio-appearance" : "dark",
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
-        "value" : "multiply"
+        "value" : "soft-light"
       },
       {
         "icon-studio-appearance" : "tinted",
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
-        "value" : "multiply"
+        "value" : "soft-light"
       }
     ],
     "lighting" : [

@@ -36,12 +36,12 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "color" : {
+          "gradient" : {
             "matching-style" : "fully-qualified-name",
-            "name" : "Conduit_Assets\/Color-6",
-            "type" : "color-set"
+            "name" : "Conduit_Assets\/system-light",
+            "type" : "icon-stack-gradient"
           },
-          "type" : "solid"
+          "type" : "gradient"
         }
       },
       {
@@ -49,12 +49,12 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "color" : {
+          "gradient" : {
             "matching-style" : "fully-qualified-name",
-            "name" : "Conduit_Assets\/Color-6",
-            "type" : "color-set"
+            "name" : "Conduit_Assets\/system-light",
+            "type" : "icon-stack-gradient"
           },
-          "type" : "solid"
+          "type" : "gradient"
         }
       },
       {
@@ -62,12 +62,12 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "color" : {
+          "gradient" : {
             "matching-style" : "fully-qualified-name",
-            "name" : "Conduit_Assets\/Color-6",
-            "type" : "color-set"
+            "name" : "Conduit_Assets\/system-light",
+            "type" : "icon-stack-gradient"
           },
-          "type" : "solid"
+          "type" : "gradient"
         }
       },
       {
@@ -75,12 +75,12 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "color" : {
+          "gradient" : {
             "matching-style" : "fully-qualified-name",
-            "name" : "Conduit_Assets\/Color-6",
-            "type" : "color-set"
+            "name" : "Conduit_Assets\/system-light",
+            "type" : "icon-stack-gradient"
           },
-          "type" : "solid"
+          "type" : "gradient"
         }
       }
     ],
@@ -90,10 +90,10 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -101,10 +101,10 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -112,10 +112,10 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -123,10 +123,10 @@
         "icon-studio-idiom" : "unspecified",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -134,10 +134,10 @@
         "icon-studio-idiom" : "iOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -145,10 +145,10 @@
         "icon-studio-idiom" : "iOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -156,10 +156,10 @@
         "icon-studio-idiom" : "iOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -167,10 +167,10 @@
         "icon-studio-idiom" : "iOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -178,10 +178,10 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -189,10 +189,10 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -200,10 +200,10 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -211,10 +211,10 @@
         "icon-studio-idiom" : "macOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 0,
-          "origin.y" : 0,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 194.16825718500002,
+          "origin.y" : 194.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -222,10 +222,10 @@
         "icon-studio-idiom" : "watchOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 32,
-          "origin.y" : 32,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 226.16825718500002,
+          "origin.y" : 226.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -233,10 +233,10 @@
         "icon-studio-idiom" : "watchOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 32,
-          "origin.y" : 32,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 226.16825718500002,
+          "origin.y" : 226.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -244,10 +244,10 @@
         "icon-studio-idiom" : "watchOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 32,
-          "origin.y" : 32,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 226.16825718500002,
+          "origin.y" : 226.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       },
       {
@@ -255,10 +255,10 @@
         "icon-studio-idiom" : "watchOS",
         "icon-studio-localization" : "unspecified",
         "value" : {
-          "origin.x" : 32,
-          "origin.y" : 32,
-          "size.height" : 1024,
-          "size.width" : 1024
+          "origin.x" : 226.16825718500002,
+          "origin.y" : 226.261366285,
+          "size.height" : 706.56,
+          "size.width" : 706.56
         }
       }
     ],
@@ -269,7 +269,7 @@
         "icon-studio-localization" : "unspecified",
         "value" : {
           "matching-style" : "fully-qualified-name",
-          "name" : "Conduit_Assets\/2.1 _ layer",
+          "name" : "Conduit_Assets\/3.2 _ layer 2",
           "type" : "image-set"
         }
       },
@@ -279,7 +279,7 @@
         "icon-studio-localization" : "unspecified",
         "value" : {
           "matching-style" : "fully-qualified-name",
-          "name" : "Conduit_Assets\/2.1 _ layer",
+          "name" : "Conduit_Assets\/3.2 _ layer 2",
           "type" : "image-set"
         }
       },
@@ -289,7 +289,7 @@
         "icon-studio-localization" : "unspecified",
         "value" : {
           "matching-style" : "fully-qualified-name",
-          "name" : "Conduit_Assets\/2.1 _ layer",
+          "name" : "Conduit_Assets\/3.2 _ layer 2",
           "type" : "image-set"
         }
       },
@@ -299,7 +299,7 @@
         "icon-studio-localization" : "unspecified",
         "value" : {
           "matching-style" : "fully-qualified-name",
-          "name" : "Conduit_Assets\/2.1 _ layer",
+          "name" : "Conduit_Assets\/3.2 _ layer 2",
           "type" : "image-set"
         }
       }

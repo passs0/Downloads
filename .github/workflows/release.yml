@@ -25,7 +25,19 @@ jobs:
 
       - name: Select Xcode
         run: |
-          sudo xcode-select -s /Applications/Xcode_15.4.app || sudo xcode-select -s /Applications/Xcode.app
+          for xcode_path in \
+            "/Applications/Xcode_16.2.app" \
+            "/Applications/Xcode_16.1.app" \
+            "/Applications/Xcode_16.0.app" \
+            "/Applications/Xcode_16.app" \
+            "/Applications/Xcode.app"; do
+            if [ -d "$xcode_path" ]; then
+              echo "Selecting $xcode_path"
+              sudo xcode-select -s "$xcode_path"
+              break
+            fi
+          done
+          xcrun actool --version || true
           swift --version
 
       - name: Extract Tag or Version
