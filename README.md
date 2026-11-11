@@ -1,6 +1,21 @@
-# Conduit
+<p align="center">
+  <img src="assets/icon_mac.png" width="160" height="160" alt="Conduit Icon" />
+</p>
 
-A native macOS SwiftUI direct-link resolver and multi-threaded `aria2c` download manager built with Apple's Human Interface Guidelines in mind.
+<h1 align="center">Conduit</h1>
+
+<p align="center">
+  <strong>Native macOS Direct-Link Resolver & Multi-Threaded Download Manager</strong><br/>
+  High-performance direct-link resolution for 16 file hosts with embedded JSON-RPC <code>aria2c</code> engine, Turnstile solving, and pure Apple Human Interface design.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="Version 1.0.0" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 14.0+" />
+  <img src="https://img.shields.io/badge/framework-SwiftUI%20%7C%20WebKit%20%7C%20aria2-blue" alt="Frameworks" />
+</p>
+
+---
 
 ## Supported File Hosts (16)
 
