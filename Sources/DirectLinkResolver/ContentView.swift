@@ -584,26 +584,11 @@ private struct SidebarView: View {
             }
 
             Section("Hosts") {
-                ForEach([
-                    SupportedHost.gofile,
-                    .vikingfile,
-                    .pixeldrain,
-                    .buzzheavier,
-                    .fuckingfast,
-                    .datanodes,
-                    .dropdrive,
-                    .rootz,
-                    .sendcm,
-                    .akirabox,
-                    .krakenfiles,
-                    .qiwi,
-                    .megadb,
-                    .mediafire,
-                    .fichier,
-                    .fileditch,
-                    .workupload,
-                    .internetArchive
-                ]) { host in
+                ForEach(
+                    SupportedHost.allCases
+                        .filter { $0 != .unknown }
+                        .sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
+                ) { host in
                     sidebarRow(.host(host), accent: host.accentColor)
                 }
             }
@@ -786,6 +771,7 @@ private struct MainListAreaView: View {
             List(selection: $vm.selectedItemID) {
                 ForEach(vm.filteredItems) { item in
                     ResolvedFileRowView(item: item, vm: vm)
+                        .id("\(item.id)-\(item.downloadState.layoutPhase)")
                         .tag(item.id)
                         .contextMenu {
                             rowContextMenu(for: item)
@@ -884,6 +870,7 @@ private struct ResolvedFileRowView: View {
                         Text(item.fileName)
                             .font(.system(size: 13, weight: .medium))
                             .lineLimit(1)
+                            .truncationMode(.middle)
 
                         HostBadgeView(host: item.host)
 
@@ -895,6 +882,8 @@ private struct ResolvedFileRowView: View {
                             Text("\(item.archiveEntries.count) files inside")
                                 .font(.system(size: 10.5, weight: .medium))
                                 .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 1.5)
                                 .background(Color.secondary.opacity(0.12), in: Capsule())
@@ -919,12 +908,13 @@ private struct ResolvedFileRowView: View {
                     case .resolved:
                         HStack(spacing: 6) {
                             Text(item.sizeText)
-                                .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .monospacedDigit()
                                 .foregroundStyle(.secondary)
                             Text("•")
                                 .foregroundStyle(.quaternary)
                             Text(item.directURL)
-                                .font(.system(size: 11.5, design: .monospaced))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
@@ -951,7 +941,8 @@ private struct ResolvedFileRowView: View {
             // Live aria2c Download Progress Row
             downloadProgressSection
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, 6)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -1106,9 +1097,11 @@ private struct ResolvedFileRowView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 13.5))
                 }
                 .menuStyle(.borderlessButton)
-                .frame(width: 22)
+                .menuIndicator(.hidden)
+                .frame(width: 24, height: 24)
             } else if item.status.isFailed {
                 Button("Retry") {
                     vm.retryItem(item)
@@ -1126,7 +1119,7 @@ private struct ResolvedFileRowView: View {
             EmptyView()
 
         case .downloading(_, let completed, let total, let speed, let connections):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 if total > 0 {
                     ProgressView(value: Double(completed), total: Double(total))
                         .progressViewStyle(.linear)
@@ -1138,18 +1131,21 @@ private struct ResolvedFileRowView: View {
 
                 HStack(spacing: 10) {
                     Label("\(connections) CN", systemImage: "bolt.horizontal.fill")
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.blue)
 
                     Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s")
-                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(.primary)
 
                     let completedStr = ByteCountFormatter.string(fromByteCount: completed, countStyle: .file)
                     let totalStr = total > 0 ? ByteCountFormatter.string(fromByteCount: total, countStyle: .file) : item.sizeText
                     let pct = total > 0 ? String(format: "%.1f%%", (Double(completed) / Double(total)) * 100.0) : ""
                     Text("\(completedStr) of \(totalStr) \(pct.isEmpty ? "" : "(\(pct))")")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
 
                     Spacer()
@@ -1157,16 +1153,18 @@ private struct ResolvedFileRowView: View {
                     if speed > 0 && total > completed {
                         let remainingSecs = Int((total - completed) / speed)
                         Text("ETA \(formatETA(remainingSecs))")
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11))
+                            .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }
             }
             .padding(.leading, 46)
-            .padding(.top, 2)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
 
         case .paused(_, let completed, let total):
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 if total > 0 {
                     ProgressView(value: Double(completed), total: Double(total))
                         .progressViewStyle(.linear)
@@ -1179,13 +1177,15 @@ private struct ResolvedFileRowView: View {
                     let completedStr = ByteCountFormatter.string(fromByteCount: completed, countStyle: .file)
                     let totalStr = total > 0 ? ByteCountFormatter.string(fromByteCount: total, countStyle: .file) : item.sizeText
                     Text("\(completedStr) / \(totalStr)")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
                     Spacer()
                 }
             }
             .padding(.leading, 46)
-            .padding(.top, 2)
+            .padding(.top, 4)
+            .padding(.bottom, 2)
 
         case .completed(let path):
             HStack(spacing: 6) {
@@ -1198,6 +1198,7 @@ private struct ResolvedFileRowView: View {
                 Spacer()
             }
             .padding(.leading, 46)
+            .padding(.top, 2)
 
         case .failed(_, let err):
             HStack(spacing: 6) {
@@ -1211,6 +1212,7 @@ private struct ResolvedFileRowView: View {
                 Spacer()
             }
             .padding(.leading, 46)
+            .padding(.top, 2)
         }
     }
 
@@ -1236,7 +1238,9 @@ private struct HostBadgeView: View {
                 .font(.system(size: 9.5))
             Text(host.rawValue)
                 .font(.system(size: 10.5, weight: .semibold))
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(host.accentColor)
         .padding(.horizontal, 6.5)
         .padding(.vertical, 2)
@@ -1253,7 +1257,9 @@ private struct ResumabilityBadgeView: View {
                 .font(.system(size: 9.5))
             Text(capability.badgeTitle)
                 .font(.system(size: 10, weight: .semibold))
+                .lineLimit(1)
         }
+        .fixedSize(horizontal: true, vertical: false)
         .foregroundStyle(capability.badgeColor)
         .padding(.horizontal, 6.5)
         .padding(.vertical, 2)
@@ -1286,7 +1292,8 @@ private struct FileDetailInspectorView: View {
                             HStack(spacing: 6) {
                                 HostBadgeView(host: item.host)
                                 Text(item.sizeText)
-                                    .font(.system(size: 12, design: .monospaced))
+                                    .font(.system(size: 12))
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -1339,7 +1346,8 @@ private struct FileDetailInspectorView: View {
                                         }
                                         HStack {
                                             Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s • \(conn) threads")
-                                                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                                .font(.system(size: 11, weight: .semibold))
+                                                .monospacedDigit()
                                             Spacer()
                                             if item.resumability.isResumable {
                                                 Button("Pause") { vm.pauseDownload(for: item) }
@@ -1462,7 +1470,8 @@ private struct FileDetailInspectorView: View {
                                                     .lineLimit(1)
                                                     .truncationMode(.middle)
                                                 Text(entry.formattedSize)
-                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .font(.system(size: 10.5))
+                                                    .monospacedDigit()
                                                     .foregroundStyle(.secondary)
                                             }
                                             Spacer()
@@ -1523,12 +1532,12 @@ private struct FileDetailInspectorView: View {
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(.secondary)
                         Text(item.sourceURL)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11.5))
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
                         if let md5 = item.md5Hash {
                             Text("MD5: \(md5)")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(.tertiary)
                                 .textSelection(.enabled)
                                 .padding(.top, 2)
@@ -1572,7 +1581,7 @@ private struct InspectorFieldBox: View {
             }
 
             Text(value)
-                .font(.system(size: 11, design: .monospaced))
+                .font(.system(size: 11.5))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
                 .lineLimit(4)

@@ -239,6 +239,14 @@ enum DownloadState: Equatable {
         return false
     }
 
+    var layoutPhase: Int {
+        switch self {
+        case .idle, .starting: return 0
+        case .downloading, .paused: return 1
+        case .completed, .failed: return 2
+        }
+    }
+
     var gid: String? {
         switch self {
         case .downloading(let gid, _, _, _, _): return gid
