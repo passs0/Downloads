@@ -12,7 +12,7 @@ mkdir -p "$APP_DIR/Contents/Resources"
 ARCH=$(uname -m)
 swiftc -O \
     -Xlinker -dead_strip \
-    -target "${ARCH}-apple-macos13.0" \
+    -target "${ARCH}-apple-macos14.0" \
     Sources/DirectLinkResolver/*.swift \
     -framework WebKit \
     -framework AppKit \
@@ -50,7 +50,7 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundleVersion</key>
     <string>2</string>
     <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
+    <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSAppTransportSecurity</key>
@@ -69,7 +69,7 @@ if [ -d "assets/Conduit.icon.xcassets" ]; then
         xcrun actool "assets/Conduit.icon.xcassets" \
             --compile "$APP_DIR/Contents/Resources" \
             --platform macosx \
-            --minimum-deployment-target 13.0 \
+            --minimum-deployment-target 14.0 \
             --app-icon Conduit \
             --output-partial-info-plist "$PARTIAL_PLIST" \
             --output-format human-readable-text

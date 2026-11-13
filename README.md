@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/passs0/Conduit/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Conduit?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/version-1.0.1-blue" alt="Version 1.0.1" />
-  <img src="https://img.shields.io/badge/macOS-13.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 13.0+" />
+  <img src="https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/framework-SwiftUI%20%7C%20WebKit%20%7C%20aria2-blue" alt="Frameworks" />
 </p>
 
@@ -57,7 +57,7 @@
 ## Building & Installing
 
 ### Prerequisites
-- macOS 13.0+ (Swift 5.10 / 6.0)
+- macOS 14.0+ (Swift 5.10 / 6.0)
 - `aria2` (`brew install aria2`)
 - Python 3 with `curl_cffi` (`pip install curl_cffi`)
 
