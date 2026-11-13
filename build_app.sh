@@ -22,10 +22,6 @@ swiftc -O \
 strip -rSTx "$APP_DIR/Contents/MacOS/Conduit"
 chmod +x "$APP_DIR/Contents/MacOS/Conduit"
 
-if [ -f "AppIcon.icns" ]; then
-    cp "AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
-fi
-
 cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -94,6 +90,12 @@ PY
     else
         echo "Warning: actool is unavailable; using the legacy static icon for this local build." >&2
     fi
+fi
+
+# actool emits the compact legacy ICNS fallback alongside Assets.car. Copy the
+# larger precompiled icon only when the asset catalog could not provide one.
+if [ ! -f "$APP_DIR/Contents/Resources/Conduit.icns" ] && [ -f "AppIcon.icns" ]; then
+    cp "AppIcon.icns" "$APP_DIR/Contents/Resources/AppIcon.icns"
 fi
 
 codesign --force --deep --sign - "$APP_DIR"
