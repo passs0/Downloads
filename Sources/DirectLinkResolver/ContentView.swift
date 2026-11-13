@@ -845,15 +845,31 @@ private struct MainListAreaView: View {
 
     var body: some View {
         if vm.filteredItems.isEmpty {
-            ContentUnavailableView {
-                Label("No Links Added", systemImage: "link")
-            } description: {
-                Text("Paste or drop links here to resolve direct downloads.")
-            } actions: {
-                Button("Paste Link") {
-                    vm.pasteAndResolveFromClipboard()
+            Group {
+                if #available(macOS 14.0, *) {
+                    ContentUnavailableView {
+                        Label("No Links Added", systemImage: "link")
+                    } description: {
+                        Text("Paste or drop links here to resolve direct downloads.")
+                    } actions: {
+                        Button("Paste Link") {
+                            vm.pasteAndResolveFromClipboard()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                } else {
+                    VStack(spacing: 12) {
+                        Label("No Links Added", systemImage: "link")
+                            .font(.title3)
+                        Text("Paste or drop links here to resolve direct downloads.")
+                            .foregroundStyle(.secondary)
+                        Button("Paste Link") {
+                            vm.pasteAndResolveFromClipboard()
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .padding()
                 }
-                .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -1639,11 +1655,23 @@ private struct FileDetailInspectorView: View {
                         }
                     }
                 } else {
-                    ContentUnavailableView(
-                        "No Selection",
-                        systemImage: "sidebar.right",
-                        description: Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
-                    )
+                    Group {
+                        if #available(macOS 14.0, *) {
+                            ContentUnavailableView(
+                                "No Selection",
+                                systemImage: "sidebar.right",
+                                description: Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
+                            )
+                        } else {
+                            VStack(spacing: 12) {
+                                Label("No Selection", systemImage: "sidebar.right")
+                                    .font(.title3)
+                                Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                            }
+                        }
+                    }
                     .padding(.top, 40)
                 }
             }
