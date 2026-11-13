@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "DirectLinkResolver",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v13)
     ],
     products: [
         .executable(name: "DirectLinkResolver", targets: ["DirectLinkResolver"])
