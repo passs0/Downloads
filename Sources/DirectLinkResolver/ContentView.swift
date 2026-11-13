@@ -173,22 +173,129 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
-    func removeItem(_ item: ResolvedFileItem) {
-        if let gid = item.downloadState.gid {
-            Task {
-                await Aria2DownloadManager.shared.cancelDownload(gid: gid)
-            }
+    func diskFiles(for item: ResolvedFileItem) -> [URL] {
+        var candidates: [URL] = []
+        if case .completed(let path) = item.downloadState {
+            candidates.append(URL(fileURLWithPath: path))
         }
+        let mainFile = downloadDirectory.appendingPathComponent(item.fileName)
+        let aria2File = downloadDirectory.appendingPathComponent(item.fileName + ".aria2")
+        if !candidates.contains(mainFile) {
+            candidates.append(mainFile)
+        }
+        candidates.append(aria2File)
+        return candidates.filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func removeItem(_ item: ResolvedFileItem) {
+        let filesOnDisk = diskFiles(for: item)
+        if filesOnDisk.isEmpty {
+            performRemoveItem(item, deleteFiles: false)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Remove “\(item.fileName)”?"
+        alert.informativeText = "This item has downloaded data on disk. Do you also want to delete the file(s) from disk?"
+        alert.alertStyle = .warning
+
+        let deleteBtn = alert.addButton(withTitle: "Remove & Delete Files")
+        deleteBtn.hasDestructiveAction = true
+        alert.addButton(withTitle: "Keep Files")
+        alert.addButton(withTitle: "Cancel")
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            performRemoveItem(item, deleteFiles: true)
+        case .alertSecondButtonReturn:
+            performRemoveItem(item, deleteFiles: false)
+        default:
+            break
+        }
+    }
+
+    private func performRemoveItem(_ item: ResolvedFileItem, deleteFiles: Bool) {
+        let filesToDelete = deleteFiles ? diskFiles(for: item) : []
+        let gid = item.downloadState.gid
+
         items.removeAll { $0.id == item.id }
         if selectedItemID == item.id {
             selectedItemID = items.first?.id
         }
+
+        Task {
+            if let gid {
+                await Aria2DownloadManager.shared.cancelDownload(gid: gid)
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if deleteFiles {
+                for url in filesToDelete {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                if !filesToDelete.isEmpty {
+                    showToast("Removed and deleted \(item.fileName) from disk")
+                }
+            }
+        }
     }
 
     func clearResolved() {
-        items.removeAll { $0.status.isResolved && !$0.downloadState.isActive }
+        let toRemove = items.filter { $0.status.isResolved && !$0.downloadState.isActive }
+        guard !toRemove.isEmpty else { return }
+
+        let allDiskFiles = toRemove.flatMap { diskFiles(for: $0) }
+        if allDiskFiles.isEmpty {
+            performClearResolved(toRemove, deleteFiles: false)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Clear \(toRemove.count) Resolved Item\(toRemove.count == 1 ? "" : "s")?"
+        alert.informativeText = "Some cleared items have downloaded files on disk. Do you also want to delete those files from disk?"
+        alert.alertStyle = .warning
+
+        let deleteBtn = alert.addButton(withTitle: "Clear & Delete Files")
+        deleteBtn.hasDestructiveAction = true
+        alert.addButton(withTitle: "Keep Files")
+        alert.addButton(withTitle: "Cancel")
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            performClearResolved(toRemove, deleteFiles: true)
+        case .alertSecondButtonReturn:
+            performClearResolved(toRemove, deleteFiles: false)
+        default:
+            break
+        }
+    }
+
+    private func performClearResolved(_ toRemove: [ResolvedFileItem], deleteFiles: Bool) {
+        let removeIDs = Set(toRemove.map(\.id))
+        let filesToDelete = deleteFiles ? toRemove.flatMap { diskFiles(for: $0) } : []
+        let gids = toRemove.compactMap { $0.downloadState.gid }
+
+        items.removeAll { removeIDs.contains($0.id) }
         if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
             selectedItemID = items.first?.id
+        }
+
+        Task {
+            for gid in gids {
+                await Aria2DownloadManager.shared.cancelDownload(gid: gid)
+            }
+            if !gids.isEmpty {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            if deleteFiles {
+                for url in filesToDelete {
+                    try? FileManager.default.removeItem(at: url)
+                }
+                if !filesToDelete.isEmpty {
+                    showToast("Cleared items and deleted files from disk")
+                }
+            }
         }
     }
 
@@ -1094,6 +1201,12 @@ private struct ResolvedFileRowView: View {
                             let all = item.archiveEntries.map(\.directURL).joined(separator: "\n")
                             vm.copyToClipboard(all, label: "Copied \(item.archiveEntries.count) archive file links")
                         }
+                    }
+                    Divider()
+                    Button(role: .destructive) {
+                        vm.removeItem(item)
+                    } label: {
+                        Label("Remove", systemImage: "trash")
                     }
                 } label: {
                     Image(systemName: "ellipsis.circle")
