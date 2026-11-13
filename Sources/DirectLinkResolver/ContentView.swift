@@ -600,7 +600,8 @@ private struct SidebarView: View {
                     .megadb,
                     .mediafire,
                     .fichier,
-                    .fileditch
+                    .fileditch,
+                    .workupload
                 ]) { host in
                     sidebarRow(.host(host), accent: host.accentColor)
                 }

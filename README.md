@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Native macOS Direct-Link Resolver & Multi-Threaded Download Manager</strong><br/>
-  High-performance direct-link resolution for 16 file hosts with embedded JSON-RPC <code>aria2c</code> engine, Turnstile solving, and pure Apple Human Interface design.
+  High-performance direct-link resolution for 17 file hosts with embedded JSON-RPC <code>aria2c</code> engine, Turnstile solving, and pure Apple Human Interface design.
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 ---
 
-## Supported File Hosts (16)
+## Supported File Hosts (17)
 
 | Host | Domain(s) | Resolution Method | Multi-Thread / Resume |
 | :--- | :--- | :--- | :--- |
@@ -37,6 +37,7 @@
 | **MediaFire** | `mediafire.com/file/{id}` | Direct redirect, `download*.mediafire.com`, or 2026 JWT `security_token` | `8×` Resumable |
 | **1fichier** | `1fichier.com/?{id}` | Direct `POST` countdown bypass | `1×` Single-Stream |
 | **FileDitch** | `fileditchfiles.st/...`, `theditch.st/...` | WebKit Turnstile + SHA-256 Proof-of-Work solver | `4×` Resumable |
+| **Workupload** | `workupload.com/file/{id}`, `workupload.com/archive/{id}` | SHA-256 PoW challenge solver + `/api/file/getDownloadServer` | `8×` Resumable |
 
 ## Features
 

@@ -20,6 +20,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case mediafire = "MediaFire"
     case fichier = "1fichier"
     case fileditch = "FileDitch"
+    case workupload = "Workupload"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -42,6 +43,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .mediafire: return "flame.fill"
         case .fichier: return "externaldrive.fill.badge.checkmark"
         case .fileditch: return "archivebox.fill"
+        case .workupload: return "arrow.up.doc.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -64,6 +66,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .mediafire: return .mint
         case .fichier: return .purple
         case .fileditch: return .indigo
+        case .workupload: return .purple
         case .unknown: return .secondary
         }
     }
@@ -86,6 +89,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .mediafire: return 8
         case .fileditch: return 4
         case .fichier: return 1
+        case .workupload: return 8
         case .unknown: return 4
         }
     }
@@ -108,6 +112,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .mediafire: return "Direct download*.mediafire.com Link"
         case .fichier: return "Single-Connection Token"
         case .fileditch: return "Signed Direct Storage Link"
+        case .workupload: return "Direct s*.workupload.com Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -146,6 +151,8 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
             return .fichier
         } else if lower.contains("fileditch") || lower.contains("theditch.st/") {
             return .fileditch
+        } else if lower.contains("workupload.com/") {
+            return .workupload
         }
         return .unknown
     }

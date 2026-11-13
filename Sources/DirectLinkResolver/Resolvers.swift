@@ -58,6 +58,8 @@ actor LinkResolverEngine {
             return try await resolveGofile(item: item, password: password, onProgress: onProgress)
         case .fileditch:
             return try await resolveFileDitch(item: item, onProgress: onProgress)
+        case .workupload:
+            return try await resolveWorkupload(item: item, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
                 NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch."
@@ -1709,6 +1711,126 @@ actor LinkResolverEngine {
         resolved.refererURL = cleanURL
         resolved.resumability = probe.acceptsRanges
             ? .resumable(maxThreads: 4)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Workupload Resolver
+
+    private func resolveWorkupload(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let parsed = URL(string: cleanURL) else {
+            throw URLError(.badURL)
+        }
+
+        let pathParts = parsed.pathComponents.filter { $0 != "/" }
+        let fileID: String
+        if let fIdx = pathParts.firstIndex(where: { $0 == "file" || $0 == "archive" }), fIdx + 1 < pathParts.count {
+            fileID = pathParts[fIdx + 1]
+        } else {
+            fileID = pathParts.last ?? ""
+        }
+
+        guard !fileID.isEmpty else {
+            throw NSError(domain: "Workupload", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Workupload URL. Expected https://workupload.com/file/<id>"
+            ])
+        }
+
+        await onProgress("Solving Workupload security challenge & querying API…")
+        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pyScript = """
+        import hashlib, json, re, sys
+        from curl_cffi import requests
+
+        url = sys.argv[1]
+        file_id = sys.argv[2]
+        s = requests.Session(impersonate="chrome")
+
+        try:
+            r_puz = s.get("https://workupload.com/puzzle", headers={"Referer": url}, timeout=15)
+            if r_puz.status_code == 200:
+                puz_data = r_puz.json().get("data", {})
+                prefix = puz_data.get("puzzle", "")
+                max_range = puz_data.get("range", 10000)
+                targets = set(puz_data.get("find", []))
+                sols = []
+                for i in range(max_range):
+                    if hashlib.sha256((prefix + str(i)).encode("utf-8")).hexdigest() in targets:
+                        sols.append(str(i))
+                        if len(sols) == len(targets):
+                            break
+                if sols:
+                    s.post("https://workupload.com/captcha", data={"captcha": " ".join(sols) + " "}, headers={"Referer": url}, timeout=15)
+        except Exception:
+            pass
+
+        name = None
+        size_label = None
+        try:
+            r_page = s.get(url, timeout=15)
+            m_title = re.search(r"<title>(.*?)</title>", r_page.text, re.I)
+            if m_title:
+                t = m_title.group(1).replace(" - workupload", "").strip()
+                if "are you a human" not in t.lower() and "file not found" not in t.lower():
+                    name = t
+            m_sz = re.search(r'class="[^"]*filesize[^"]*"[^>]*>(.*?)<', r_page.text, re.I)
+            if m_sz:
+                size_label = m_sz.group(1).strip()
+        except Exception:
+            pass
+
+        direct = None
+        try:
+            api_url = f"https://workupload.com/api/file/getDownloadServer/{file_id}"
+            r_dl = s.get(api_url, headers={"Referer": url}, timeout=15)
+            if r_dl.status_code == 200:
+                j = r_dl.json()
+                if j.get("success") and j.get("data"):
+                    direct = j["data"].get("url")
+        except Exception:
+            pass
+
+        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
+        """
+
+        var fileName = item.fileName
+        var fallbackSize = item.sizeText
+        var directURL: String?
+
+        if FileManager.default.isExecutableFile(atPath: pythonPath),
+           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, fileID]),
+           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
+            if let n = json["name"] as? String, !n.isEmpty {
+                fileName = htmlDecode(n)
+            }
+            if let sz = json["size_label"] as? String, !sz.isEmpty {
+                fallbackSize = sz
+            }
+            directURL = json["direct"] as? String
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "Workupload", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Workupload did not return a download server URL (file may be deleted or private)."
+            ])
+        }
+
+        await onProgress("Probing Workupload CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
             : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
         resolved.status = .resolved
         return [resolved]
