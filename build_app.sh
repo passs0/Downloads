@@ -37,6 +37,8 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <string>Conduit</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>Conduit</string>
     <key>CFBundleIdentifier</key>
     <string>com.conduit.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -63,6 +65,36 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
 </dict>
 </plist>
 PLIST
+
+if [ -d "assets/Conduit.icon.xcassets" ]; then
+    if xcrun --find actool >/dev/null 2>&1; then
+        echo "Compiling the Light, Dark, Clear, and Tinted app icon variants..."
+        PARTIAL_PLIST="$(mktemp "${APP_DIR}/icon-partial.XXXXXX")"
+        xcrun actool "assets/Conduit.icon.xcassets" \
+            --compile "$APP_DIR/Contents/Resources" \
+            --platform macosx \
+            --minimum-deployment-target 14.0 \
+            --app-icon Conduit \
+            --output-partial-info-plist "$PARTIAL_PLIST" \
+            --output-format human-readable-text
+        python3 - "$PARTIAL_PLIST" "$APP_DIR/Contents/Info.plist" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+    additions = plistlib.load(f)
+with open(sys.argv[2], "rb") as f:
+    info = plistlib.load(f)
+info.update(additions)
+with open(sys.argv[2], "wb") as f:
+    plistlib.dump(info, f)
+PY
+        rm -f "$PARTIAL_PLIST"
+    elif [ "${CI:-}" = "true" ]; then
+        echo "Error: Xcode with actool is required to build the dynamic app icon." >&2
+        exit 1
+    else
+        echo "Warning: actool is unavailable; using the legacy static icon for this local build." >&2
+    fi
+fi
 
 codesign --force --deep --sign - "$APP_DIR"
 echo "Built macOS app bundle at: $(pwd)/$APP_DIR"

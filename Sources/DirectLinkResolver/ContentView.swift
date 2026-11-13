@@ -637,34 +637,38 @@ struct ContentView: View {
                     .help("Copy all resolved direct download links")
 
                     Button {
-                        vm.chooseDownloadDirectory()
-                    } label: {
-                        Label("Download Folder", systemImage: "folder.badge.gearshape")
-                    }
-                    .help("Choose download destination folder (currently: \(vm.downloadDirectory.path))")
-
-                    Button {
-                        vm.retryAllFailed()
-                    } label: {
-                        Label("Retry Failed", systemImage: "arrow.clockwise")
-                    }
-                    .disabled(!vm.items.contains(where: { $0.status.isFailed }))
-                    .help("Retry all failed links")
-
-                    Button {
-                        vm.clearResolved()
-                    } label: {
-                        Label("Clear", systemImage: "trash")
-                    }
-                    .disabled(!vm.items.contains(where: { $0.status.isResolved }))
-                    .help("Remove resolved items from the list")
-
-                    Button {
                         vm.showInspector.toggle()
                     } label: {
                         Label("Inspector", systemImage: "sidebar.right")
                     }
                     .help("Toggle File Inspector")
+
+                    Menu {
+                        Button {
+                            vm.chooseDownloadDirectory()
+                        } label: {
+                            Label("Choose Download Folder…", systemImage: "folder")
+                        }
+
+                        Divider()
+
+                        Button {
+                            vm.retryAllFailed()
+                        } label: {
+                            Label("Retry Failed Links", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(!vm.items.contains(where: { $0.status.isFailed }))
+
+                        Button(role: .destructive) {
+                            vm.clearResolved()
+                        } label: {
+                            Label("Clear Resolved Items…", systemImage: "trash")
+                        }
+                        .disabled(!vm.items.contains(where: { $0.status.isResolved }))
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                    .help("More link and download actions")
                 }
             }
         }
@@ -750,7 +754,7 @@ private struct AddLinkBarView: View {
 
                     TextField("Paste link to download…", text: $vm.urlInput)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 13))
+                        .font(.body)
                         .focused($isFocused)
                         .onSubmit {
                             submitURL()
@@ -773,6 +777,7 @@ private struct AddLinkBarView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear link")
                     }
                 }
                 .padding(.horizontal, 10)
@@ -791,6 +796,7 @@ private struct AddLinkBarView: View {
                 }
                 .buttonStyle(.bordered)
                 .help("Optional password for protected Gofile folders")
+                .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
 
                 Button {
                     submitURL()
@@ -844,34 +850,10 @@ private struct MainListAreaView: View {
             } description: {
                 Text("Paste or drop links here to resolve direct downloads.")
             } actions: {
-                HStack(spacing: 12) {
-                    Button("Paste Link") {
-                        vm.pasteAndResolveFromClipboard()
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("Load Samples") {
-                        let samples = [
-                            "https://www.rootz.so/d/6Sjuy",
-                            "https://send.now/cvd68s1h41ke",
-                            "https://akirabox.to/QN9mEdoxoG6d/file",
-                            "https://krakenfiles.com/view/Hm5lju02Ip/file.html",
-                            "https://dropdrive.rip/d/OAPYhjme",
-                            "https://datanodes.to/7h9vfktkxs7z/Heart_of_the_Machine_--_fitgirl-repacks.site_--_.rar",
-                            "https://pixeldrain.com/u/avfaxQrs",
-                            "https://buzzheavier.com/lnh8rufua0v5",
-                            "https://fuckingfast.co/c7e1wxqxmhka#Heart_of_the_Machine_--_fitgirl-repacks",
-                            "https://www.mediafire.com/file/tqhbvlr6er260b5",
-                            "https://1fichier.com/?rtvqjhkg2nr6x6mo60pw",
-                            "https://vik1ngfile.site/f/t23iwYZakw",
-                            "https://gofile.io/d/BbNuGM",
-                            "https://fileditchfiles.st/alpha36/6b917f0787b8dae85053/game-silent.hill.townfall-%2894237%29.zip",
-                            "https://archive.org/download/msdos_Oregon_Trail_The_1990/Oregon_Trail_The_1990.zip"
-                        ].joined(separator: "\n")
-                        vm.addAndResolveURLs(from: samples)
-                    }
-                    .buttonStyle(.bordered)
+                Button("Paste Link") {
+                    vm.pasteAndResolveFromClipboard()
                 }
+                .buttonStyle(.borderedProminent)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -1348,9 +1330,9 @@ private struct HostBadgeView: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: host.symbolName)
-                .font(.system(size: 9.5))
+                .font(.caption2)
             Text(host.rawValue)
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -1367,9 +1349,9 @@ private struct ResumabilityBadgeView: View {
     var body: some View {
         HStack(spacing: 3.5) {
             Image(systemName: capability.symbolName)
-                .font(.system(size: 9.5))
+                .font(.caption2)
             Text(capability.badgeTitle)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .lineLimit(1)
         }
         .fixedSize(horizontal: true, vertical: false)
