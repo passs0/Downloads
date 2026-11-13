@@ -6,12 +6,12 @@
 
 <p align="center">
   <strong>Native macOS Direct-Link Resolver & Multi-Threaded Download Manager</strong><br/>
-  High-performance direct-link resolution for 18 file hosts with embedded JSON-RPC <code>aria2c</code> engine, Turnstile solving, and pure Apple Human Interface design.
+  Direct-link resolution for 18 file hosts with embedded JSON-RPC <code>aria2c</code> download management and an uncluttered SwiftUI interface.
 </p>
 
 <p align="center">
   <a href="https://github.com/passs0/Conduit/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Conduit?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
-  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="Version 1.0.0" />
+  <img src="https://img.shields.io/badge/version-1.0.1-blue" alt="Version 1.0.1" />
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/framework-SwiftUI%20%7C%20WebKit%20%7C%20aria2-blue" alt="Frameworks" />
 </p>
@@ -49,7 +49,7 @@
 
 ## Features
 
-- **Native macOS Sonoma / Sequoia Interface**: Three-pane `NavigationSplitView` with sidebar filters, unified toolbar, and right-hand file inspector.
+- **Native macOS Interface**: Three-pane `NavigationSplitView` with sidebar filters, unified toolbar, and right-hand file inspector.
 - **Built-In `aria2c` Multi-Threaded Downloader**: JSON-RPC `aria2c` daemon integration (`Aria2DownloadManager`) with Pause, Resume, Cancel, and Show in Finder controls, live speed/ETA telemetry, and automatic Cookie/Referer forwarding.
 - **Automatic Resumability Probing**: Verifies `Accept-Ranges: bytes` and `206 Partial Content` (`Range: bytes=0-0`) headers before starting downloads.
 - **One-Click CLI Export**: Copy ready-to-run `curl` or `aria2c` commands with all required headers (`Cookie`, `Referer`) pre-populated.
@@ -69,12 +69,14 @@ cp -R build/Conduit.app /Applications/Conduit.app
 open /Applications/Conduit.app
 
 # Package distributable macOS DMG
-./create_dmg.sh 1.0.0
-# Outputs: dist/Conduit-1.0.0.dmg
+./create_dmg.sh 1.0.1
+# Outputs: dist/Conduit-1.0.1.dmg
 ```
 
 ## GitHub Actions & Releases
 
 A GitHub Actions CI workflow ([`.github/workflows/release.yml`](.github/workflows/release.yml)) is included.
 - On push to `main` or pull requests, it automatically builds the project and uploads the DMG artifact for verification.
-- On pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`), it automatically creates a GitHub Release and attaches the packaged `Conduit-1.0.0.dmg`.
+- On pushing a version tag (e.g., `git tag v1.0.1 && git push origin v1.0.1`), it automatically creates a GitHub Release and attaches the packaged `Conduit-1.0.1.dmg`.
+
+See [release notes](RELEASE_NOTES.md) and the [roadmap](ROADMAP.md).

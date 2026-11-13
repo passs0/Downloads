@@ -46,9 +46,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.0.1</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -99,6 +99,7 @@ if [ ! -f "$APP_DIR/Contents/Resources/Conduit.icns" ] && [ -f "AppIcon.icns" ];
 fi
 
 codesign --force --deep --sign - "$APP_DIR"
+codesign --verify --deep --strict "$APP_DIR"
 echo "Built macOS app bundle at: $(pwd)/$APP_DIR"
 
 if [ -z "${CI:-}" ]; then
