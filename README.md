@@ -10,10 +10,17 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/passs0/Conduit/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Conduit?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="Version 1.0.0" />
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 14.0+" />
   <img src="https://img.shields.io/badge/framework-SwiftUI%20%7C%20WebKit%20%7C%20aria2-blue" alt="Frameworks" />
 </p>
+
+---
+
+> [!NOTE]
+> **AI-Generated Tool Disclosure**
+> **Conduit** (including its SwiftUI interface, WebKit Turnstile resolver, and embedded JSON-RPC `aria2c` download manager) is an **AI-generated tool** created with **Antigravity** (Google DeepMind).
 
 ---
 
