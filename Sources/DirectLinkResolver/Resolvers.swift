@@ -60,9 +60,11 @@ actor LinkResolverEngine {
             return try await resolveFileDitch(item: item, onProgress: onProgress)
         case .workupload:
             return try await resolveWorkupload(item: item, onProgress: onProgress)
+        case .internetArchive:
+            return try await resolveInternetArchive(item: item, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch."
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch, Workupload, Internet Archive."
             ])
         }
     }
@@ -1834,6 +1836,176 @@ actor LinkResolverEngine {
             : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
         resolved.status = .resolved
         return [resolved]
+    }
+
+    // MARK: - Internet Archive Resolver
+
+    private func resolveInternetArchive(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let url = URL(string: cleanURL) else {
+            throw URLError(.badURL)
+        }
+
+        let pathParts = url.pathComponents.filter { $0 != "/" }
+        guard !pathParts.isEmpty else {
+            throw NSError(domain: "InternetArchive", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Internet Archive URL."
+            ])
+        }
+
+        var identifier = ""
+        var targetFile: String?
+
+        if let first = pathParts.first?.lowercased(), first == "details" || first == "download" {
+            guard pathParts.count >= 2 else {
+                throw NSError(domain: "InternetArchive", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Internet Archive URL must contain an item identifier (e.g. archive.org/details/<id>)."
+                ])
+            }
+            identifier = pathParts[1]
+            if pathParts.count > 2 {
+                targetFile = pathParts[2...].joined(separator: "/")
+            }
+        } else if let itemsIdx = pathParts.firstIndex(of: "items"), itemsIdx + 1 < pathParts.count {
+            identifier = pathParts[itemsIdx + 1]
+            if itemsIdx + 2 < pathParts.count {
+                targetFile = pathParts[(itemsIdx + 2)...].joined(separator: "/")
+            }
+        } else if pathParts.count == 1 {
+            identifier = pathParts[0]
+        }
+
+        guard !identifier.isEmpty else {
+            throw NSError(domain: "InternetArchive", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Could not parse Internet Archive item identifier from URL."
+            ])
+        }
+
+        await onProgress("Fetching Internet Archive metadata (\(identifier))…")
+        guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else {
+            throw URLError(.badURL)
+        }
+
+        var metaReq = URLRequest(url: metaURL)
+        metaReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        metaReq.timeoutInterval = 15
+
+        let (data, _) = try await performRequest(metaReq)
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw NSError(domain: "InternetArchive", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to parse Internet Archive metadata response."
+            ])
+        }
+
+        if let err = json["error"] as? String {
+            throw NSError(domain: "InternetArchive", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Internet Archive error: \(err)"
+            ])
+        }
+
+        if let isDark = json["is_dark"] as? Bool, isDark {
+            throw NSError(domain: "InternetArchive", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "This Internet Archive item has been marked dark or restricted."
+            ])
+        }
+
+        let rawFiles = json["files"] as? [[String: Any]] ?? []
+
+        // If a specific target file was requested in the URL:
+        if let target = targetFile, !target.isEmpty {
+            let decodedTarget = target.removingPercentEncoding ?? target
+            let matched = rawFiles.first { f in
+                guard let n = f["name"] as? String else { return false }
+                return n.caseInsensitiveCompare(target) == .orderedSame ||
+                       n.caseInsensitiveCompare(decodedTarget) == .orderedSame ||
+                       (n.hasSuffix(target) || decodedTarget.hasSuffix(n))
+            }
+
+            let fileName = (matched?["name"] as? String) ?? (URL(string: cleanURL)?.lastPathComponent ?? target)
+            let sizeBytes = (matched?["size"] as? NSNumber)?.int64Value
+                ?? Int64((matched?["size"] as? String) ?? "0")
+                ?? 0
+            let md5 = matched?["md5"] as? String
+            let encodedTarget = fileName.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? fileName
+            let directURL = "https://archive.org/download/\(identifier)/\(encodedTarget)"
+
+            await onProgress("Probing Internet Archive CDN for byte-range support…")
+            let probe = await probeDirectURLHeaders(urlString: directURL)
+
+            var resolved = item
+            resolved.fileName = probe.fileName ?? fileName
+            resolved.sizeBytes = probe.contentLength ?? (sizeBytes > 0 ? sizeBytes : nil)
+            resolved.sizeText = resolved.sizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+            resolved.directURL = directURL
+            resolved.refererURL = cleanURL
+            resolved.md5Hash = md5
+            resolved.resumability = .resumable(maxThreads: 16)
+            resolved.status = .resolved
+            return [resolved]
+        }
+
+        // Entire item / details page: filter out metadata, internal derivatives, and thumbnails
+        var cleanFiles = rawFiles.filter { f in
+            guard let name = f["name"] as? String, !name.isEmpty else { return false }
+            let fmt = f["format"] as? String ?? ""
+            if fmt == "Metadata" || fmt == "Archive BitTorrent" { return false }
+            let lower = name.lowercased()
+            if lower.hasSuffix(".xml") || lower.hasSuffix(".sqlite") || lower.hasSuffix(".torrent") { return false }
+            if lower.hasSuffix("_thumb.jpg") || lower.hasSuffix("_thumb.png") || lower.contains("__ia_thumb") { return false }
+            return true
+        }
+
+        if cleanFiles.isEmpty {
+            cleanFiles = rawFiles.filter { f in
+                let fmt = f["format"] as? String ?? ""
+                return fmt != "Metadata"
+            }
+        }
+
+        guard !cleanFiles.isEmpty else {
+            throw NSError(domain: "InternetArchive", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No downloadable files found in Internet Archive item '\(identifier)'."
+            ])
+        }
+
+        // Sort candidate files by size descending so primary payload files appear first
+        cleanFiles.sort { a, b in
+            let sa = (a["size"] as? NSNumber)?.int64Value ?? Int64((a["size"] as? String) ?? "0") ?? 0
+            let sb = (b["size"] as? NSNumber)?.int64Value ?? Int64((b["size"] as? String) ?? "0") ?? 0
+            return sa > sb
+        }
+
+        var results: [ResolvedFileItem] = []
+        for (idx, f) in cleanFiles.enumerated() {
+            guard let name = f["name"] as? String, !name.isEmpty else { continue }
+            let sizeBytes = (f["size"] as? NSNumber)?.int64Value
+                ?? Int64((f["size"] as? String) ?? "0")
+                ?? 0
+            let md5 = f["md5"] as? String
+            let encodedName = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name
+            let direct = "https://archive.org/download/\(identifier)/\(encodedName)"
+
+            let entry = ResolvedFileItem(
+                id: idx == 0 ? item.id : UUID(),
+                sourceURL: "https://archive.org/download/\(identifier)/\(encodedName)",
+                host: .internetArchive,
+                fileName: name,
+                sizeText: sizeBytes > 0 ? ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file) : "—",
+                sizeBytes: sizeBytes > 0 ? sizeBytes : nil,
+                directURL: direct,
+                md5Hash: md5,
+                refererURL: cleanURL,
+                resumability: .resumable(maxThreads: 16),
+                status: .resolved,
+                addedAt: item.addedAt
+            )
+            results.append(entry)
+        }
+
+        return results
     }
 
     private func runPythonScript(pythonPath: String, code: String, args: [String]) async throws -> Data {

@@ -21,6 +21,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case fichier = "1fichier"
     case fileditch = "FileDitch"
     case workupload = "Workupload"
+    case internetArchive = "Internet Archive"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -44,6 +45,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fichier: return "externaldrive.fill.badge.checkmark"
         case .fileditch: return "archivebox.fill"
         case .workupload: return "arrow.up.doc.fill"
+        case .internetArchive: return "building.columns.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -67,6 +69,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fichier: return .purple
         case .fileditch: return .indigo
         case .workupload: return .purple
+        case .internetArchive: return .teal
         case .unknown: return .secondary
         }
     }
@@ -90,6 +93,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fileditch: return 4
         case .fichier: return 1
         case .workupload: return 8
+        case .internetArchive: return 16
         case .unknown: return 4
         }
     }
@@ -113,6 +117,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fichier: return "Single-Connection Token"
         case .fileditch: return "Signed Direct Storage Link"
         case .workupload: return "Direct s*.workupload.com Link"
+        case .internetArchive: return "Direct 16× Segmented CDN Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -153,6 +158,8 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
             return .fileditch
         } else if lower.contains("workupload.com/") {
             return .workupload
+        } else if lower.contains("archive.org/") {
+            return .internetArchive
         }
         return .unknown
     }

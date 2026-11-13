@@ -601,7 +601,8 @@ private struct SidebarView: View {
                     .mediafire,
                     .fichier,
                     .fileditch,
-                    .workupload
+                    .workupload,
+                    .internetArchive
                 ]) { host in
                     sidebarRow(.host(host), accent: host.accentColor)
                 }
@@ -772,7 +773,8 @@ private struct MainListAreaView: View {
                             "https://1fichier.com/?rtvqjhkg2nr6x6mo60pw",
                             "https://vik1ngfile.site/f/t23iwYZakw",
                             "https://gofile.io/d/BbNuGM",
-                            "https://fileditchfiles.st/alpha36/6b917f0787b8dae85053/game-silent.hill.townfall-%2894237%29.zip"
+                            "https://fileditchfiles.st/alpha36/6b917f0787b8dae85053/game-silent.hill.townfall-%2894237%29.zip",
+                            "https://archive.org/download/msdos_Oregon_Trail_The_1990/Oregon_Trail_The_1990.zip"
                         ].joined(separator: "\n")
                         vm.addAndResolveURLs(from: samples)
                     }
