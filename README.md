@@ -60,7 +60,7 @@
 ## Installation
 
 ### Download Release
-1. Download **`Conduit-v1.0.1.dmg`** from [GitHub Releases](https://github.com/passs0/Conduit/releases/latest) and drag **`Conduit.app`** to `/Applications`.
+1. Download **`Conduit-v1.0.2.dmg`** from [GitHub Releases](https://github.com/passs0/Conduit/releases/latest) and drag **`Conduit.app`** to `/Applications`.
 2. Install runtime tools if needed: `brew install aria2` and `pip install curl_cffi`.
 3. On first launch, clear Gatekeeper quarantine if prompted: `xattr -cr /Applications/Conduit.app`.
 

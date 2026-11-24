@@ -5,34 +5,24 @@
   "fill" : "system-light",
   "groups" : [
     {
-      "blend-mode" : "normal",
-      "blur-material" : null,
       "layers" : [
+        {
+          "fill" : "system-light",
+          "image-name" : "5.4 – layer.svg",
+          "name" : "5.4 – layer"
+        },
         {
           "fill" : {
             "solid" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
           },
           "image-name" : "4.3 – layer 2.svg",
           "name" : "4.3 – layer 2"
-        },
-        {
-          "fill" : "system-light",
-          "hidden" : false,
-          "image-name" : "3.2 – layer 2.svg",
-          "name" : "3.2 – layer 2",
-          "position" : {
-            "scale" : 0.69,
-            "translation-in-points" : [
-              35.44825718499999,
-              35.54136628499998
-            ]
-          }
         }
       ],
       "refractivity" : {
-        "depth" : 0.2955859375,
-        "enabled" : false,
-        "strength" : 0.1680859375
+        "depth" : 0,
+        "enabled" : true,
+        "strength" : 1
       },
       "shadow" : {
         "kind" : "neutral",
@@ -44,7 +34,6 @@
       }
     },
     {
-      "blend-mode" : "soft-light",
       "layers" : [
         {
           "fill" : "system-light",
@@ -53,9 +42,9 @@
         }
       ],
       "refractivity" : {
-        "depth" : 0.2715625,
+        "depth" : 0,
         "enabled" : true,
-        "strength" : 0.0712109375
+        "strength" : 1
       },
       "shadow" : {
         "kind" : "neutral",
@@ -67,7 +56,6 @@
       }
     },
     {
-      "blend-mode" : "normal",
       "layers" : [
         {
           "fill" : {
@@ -77,11 +65,6 @@
           "name" : "2.1 – layer 2"
         }
       ],
-      "refractivity" : {
-        "depth" : 0.2715625,
-        "enabled" : true,
-        "strength" : 0.0712109375
-      },
       "shadow" : {
         "kind" : "neutral",
         "opacity" : 0.5

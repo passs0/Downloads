@@ -46,9 +46,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.1</string>
+    <string>1.0.2</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -62,15 +62,18 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
-if [ -d "assets/Conduit.icon.xcassets" ]; then
+if [ -d "assets/Conduit.icon" ]; then
     if xcrun --find actool >/dev/null 2>&1; then
         echo "Compiling the Light, Dark, Clear, and Tinted app icon variants..."
         PARTIAL_PLIST="$(mktemp "${APP_DIR}/icon-partial.XXXXXX")"
-        xcrun actool "assets/Conduit.icon.xcassets" \
+        xcrun actool "assets/Conduit.icon" \
             --compile "$APP_DIR/Contents/Resources" \
             --platform macosx \
             --minimum-deployment-target 14.0 \
             --app-icon Conduit \
+            --enable-on-demand-resources NO \
+            --development-region en \
+            --target-device mac \
             --output-partial-info-plist "$PARTIAL_PLIST" \
             --output-format human-readable-text
         python3 - "$PARTIAL_PLIST" "$APP_DIR/Contents/Info.plist" <<'PY'
