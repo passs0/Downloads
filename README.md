@@ -38,4 +38,6 @@ git clone https://github.com/passs0/Conduit.git && cd Conduit
 cp -R build/Conduit.app /Applications/
 ```
 
-**AI scope:** All code, assets, and documentation were generated with [Google Antigravity](https://antigravity.google); human involvement was limited to direction and hands-on testing.
+## AI Scope
+
+All code, UI/assets, and documentation in this project were generated with [Google Antigravity](https://antigravity.google). Human involvement was limited to direction, design feedback, and hands-on testing.
