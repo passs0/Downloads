@@ -762,8 +762,9 @@ struct ContentView: View {
                         }
                         .disabled(!vm.items.contains(where: { $0.status.isResolved }))
                     } label: {
-                        Label("More", systemImage: "ellipsis.circle")
+                        Label("More", systemImage: "ellipsis")
                     }
+                    .menuIndicator(.hidden)
                     .help("More link and download actions")
                 }
             }
