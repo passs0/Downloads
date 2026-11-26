@@ -90,6 +90,13 @@ PY
     elif [ "${CI:-}" = "true" ]; then
         echo "Error: Xcode with actool is required to build the dynamic app icon." >&2
         exit 1
+    elif [ -f "/Applications/Conduit.app/Contents/Resources/Assets.car" ]; then
+        echo "Preserving CI-compiled dynamic icon (Assets.car) from /Applications/Conduit.app..."
+        cp "/Applications/Conduit.app/Contents/Resources/Assets.car" "$APP_DIR/Contents/Resources/Assets.car"
+        if [ -f "/Applications/Conduit.app/Contents/Resources/Conduit.icns" ]; then
+            cp "/Applications/Conduit.app/Contents/Resources/Conduit.icns" "$APP_DIR/Contents/Resources/Conduit.icns"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile Conduit" "$APP_DIR/Contents/Info.plist"
+        fi
     else
         echo "Warning: actool is unavailable; using the legacy static icon for this local build." >&2
     fi
