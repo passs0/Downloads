@@ -775,7 +775,8 @@ struct ContentView: View {
                 }
             }
         }
-        .frame(minWidth: 1000, minHeight: 620)
+        .navigationSplitViewStyle(.balanced)
+        .frame(minWidth: 860, minHeight: 580)
     }
 }
 
@@ -819,25 +820,24 @@ private struct SidebarView: View {
     @ViewBuilder
     private func sidebarRow(_ filter: SidebarFilter, accent: Color? = nil) -> some View {
         let count = vm.count(for: filter)
-        NavigationLink(value: filter) {
-            HStack(spacing: 8) {
-                Label {
-                    Text(filter.title)
-                } icon: {
-                    Image(systemName: filter.symbol)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(accent ?? .accentColor)
-                }
-                Spacer(minLength: 8)
-                if count > 0 {
-                    Text("\(count)")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
+        HStack(spacing: 8) {
+            Label {
+                Text(filter.title)
+            } icon: {
+                Image(systemName: filter.symbol)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(accent ?? .accentColor)
             }
-            .padding(.vertical, 1.5)
+            Spacer(minLength: 8)
+            if count > 0 {
+                Text("\(count)")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
         }
+        .padding(.vertical, 1.5)
+        .tag(filter)
     }
 }
 
@@ -1161,7 +1161,6 @@ private struct ResolvedFileRowView: View {
             downloadProgressSection
         }
         .padding(.vertical, 6)
-        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
