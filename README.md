@@ -27,7 +27,7 @@
 
 ## Install
 
-Download **`Conduit-v1.0.2.dmg`** from [Releases](https://github.com/passs0/Conduit/releases/latest) and drag `Conduit.app` to `/Applications`.
+Download **`Conduit-v1.0.3.dmg`** from [Releases](https://github.com/passs0/Conduit/releases/latest) and drag `Conduit.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`) and `curl_cffi` (`pip install curl_cffi`).
 
