@@ -300,6 +300,9 @@ final class ResolverViewModel: ObservableObject {
         if selectedItemID == item.id {
             selectedItemID = items.first?.id
         }
+        if case .host(let h) = selectedFilter, count(for: .host(h)) == 0 {
+            selectedFilter = .all
+        }
 
         Task {
             if let gid {
@@ -356,6 +359,9 @@ final class ResolverViewModel: ObservableObject {
         items.removeAll { removeIDs.contains($0.id) }
         if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
             selectedItemID = items.first?.id
+        }
+        if case .host(let h) = selectedFilter, count(for: .host(h)) == 0 {
+            selectedFilter = .all
         }
 
         Task {
@@ -660,7 +666,7 @@ struct ContentView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView(vm: vm)
-                .navigationSplitViewColumnWidth(min: 195, ideal: 215, max: 260)
+                .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 270)
         } detail: {
             ZStack {
                 VStack(spacing: 0) {
@@ -778,6 +784,12 @@ struct ContentView: View {
 private struct SidebarView: View {
     @ObservedObject var vm: ResolverViewModel
 
+    private var activeHosts: [SupportedHost] {
+        SupportedHost.allCases
+            .filter { $0 != .unknown && vm.count(for: .host($0)) > 0 }
+            .sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
+    }
+
     var body: some View {
         List(selection: $vm.selectedFilter) {
             Section("Library") {
@@ -785,19 +797,19 @@ private struct SidebarView: View {
                 sidebarRow(.resolved)
                 sidebarRow(.downloading, accent: .blue)
                 sidebarRow(.completed, accent: .green)
-                sidebarRow(.resolving)
+                if vm.count(for: .resolving) > 0 {
+                    sidebarRow(.resolving)
+                }
                 if vm.count(for: .failed) > 0 {
                     sidebarRow(.failed, accent: .red)
                 }
             }
 
-            Section("Hosts") {
-                ForEach(
-                    SupportedHost.allCases
-                        .filter { $0 != .unknown }
-                        .sorted { $0.rawValue.localizedCaseInsensitiveCompare($1.rawValue) == .orderedAscending }
-                ) { host in
-                    sidebarRow(.host(host), accent: host.accentColor)
+            if !activeHosts.isEmpty {
+                Section("Hosts") {
+                    ForEach(activeHosts) { host in
+                        sidebarRow(.host(host), accent: host.accentColor)
+                    }
                 }
             }
         }
@@ -808,7 +820,7 @@ private struct SidebarView: View {
     private func sidebarRow(_ filter: SidebarFilter, accent: Color? = nil) -> some View {
         let count = vm.count(for: filter)
         NavigationLink(value: filter) {
-            HStack {
+            HStack(spacing: 8) {
                 Label {
                     Text(filter.title)
                 } icon: {
@@ -816,16 +828,15 @@ private struct SidebarView: View {
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(accent ?? .accentColor)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(Color.secondary.opacity(0.14), in: Capsule())
                 }
             }
+            .padding(.vertical, 1.5)
         }
     }
 }
