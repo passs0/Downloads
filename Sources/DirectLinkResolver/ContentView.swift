@@ -173,6 +173,83 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    func refreshLink(for item: ResolvedFileItem, autoResume: Bool = false) {
+        guard !item.downloadState.isActive else {
+            showToast("Pause the active download before refreshing its link")
+            return
+        }
+
+        let previousDownloadState = item.downloadState
+        let gidToClear = previousDownloadState.gid
+        let password = passwordInput.isEmpty ? nil : passwordInput
+
+        updateItem(id: item.id) {
+            $0.status = .resolving(step: "Refreshing session & direct link…")
+        }
+
+        Task {
+            if let gidToClear, autoResume || previousDownloadState.isPaused == false {
+                await Aria2DownloadManager.shared.cancelDownload(gid: gidToClear)
+            }
+
+            do {
+                let resolvedList = try await LinkResolverEngine.shared.resolve(
+                    item: item,
+                    password: password
+                ) { [weak self] stepText in
+                    self?.updateItem(id: item.id) {
+                        $0.status = .resolving(step: stepText)
+                    }
+                }
+
+                let matched = resolvedList.first(where: { $0.fileName == item.fileName }) ?? resolvedList.first
+                guard let fresh = matched else {
+                    updateItem(id: item.id) {
+                        $0.status = .failed(error: "No files returned by host.")
+                    }
+                    return
+                }
+
+                updateItem(id: item.id) {
+                    $0.fileName = fresh.fileName
+                    $0.sizeText = fresh.sizeText
+                    $0.sizeBytes = fresh.sizeBytes
+                    $0.directURL = fresh.directURL
+                    $0.alternateURL = fresh.alternateURL
+                    $0.cookieToken = fresh.cookieToken
+                    $0.md5Hash = fresh.md5Hash
+                    $0.refererURL = fresh.refererURL
+                    $0.resumability = fresh.resumability
+                    $0.archiveEntries = fresh.archiveEntries
+                    $0.status = .resolved
+                    if case .paused = previousDownloadState, !autoResume {
+                        $0.downloadState = previousDownloadState
+                    } else {
+                        $0.downloadState = .idle
+                    }
+                }
+
+                if autoResume, let updated = items.first(where: { $0.id == item.id }) {
+                    startDownload(for: updated)
+                } else {
+                    showToast("Refreshed link for \(fresh.fileName)")
+                }
+            } catch {
+                updateItem(id: item.id) {
+                    $0.status = .failed(error: error.localizedDescription)
+                }
+            }
+        }
+    }
+
+    func refreshAllLinks() {
+        let candidates = items.filter { !$0.downloadState.isActive }
+        guard !candidates.isEmpty else { return }
+        for item in candidates {
+            refreshLink(for: item, autoResume: false)
+        }
+    }
+
     func diskFiles(for item: ResolvedFileItem) -> [URL] {
         var candidates: [URL] = []
         if case .completed(let path) = item.downloadState {
@@ -652,12 +729,31 @@ struct ContentView: View {
 
                         Divider()
 
+                        if let selected = vm.selectedItem {
+                            Button {
+                                vm.refreshLink(for: selected)
+                            } label: {
+                                Label("Refresh Selected Link", systemImage: "arrow.clockwise")
+                            }
+                            .keyboardShortcut("r", modifiers: [.command])
+                            .disabled(selected.downloadState.isActive)
+                        }
+
+                        Button {
+                            vm.refreshAllLinks()
+                        } label: {
+                            Label("Refresh All Links", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .disabled(!vm.items.contains(where: { !$0.downloadState.isActive }))
+
                         Button {
                             vm.retryAllFailed()
                         } label: {
-                            Label("Retry Failed Links", systemImage: "arrow.clockwise")
+                            Label("Retry Failed Links", systemImage: "exclamationmark.arrow.circlepath")
                         }
                         .disabled(!vm.items.contains(where: { $0.status.isFailed }))
+
+                        Divider()
 
                         Button(role: .destructive) {
                             vm.clearResolved()
@@ -884,6 +980,11 @@ private struct MainListAreaView: View {
                 }
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
+            .onDeleteCommand {
+                if let selected = vm.selectedItem {
+                    vm.removeItem(selected)
+                }
+            }
         }
     }
 
@@ -940,10 +1041,11 @@ private struct MainListAreaView: View {
         }
 
         Button {
-            vm.retryItem(item)
+            vm.refreshLink(for: item)
         } label: {
-            Label("Re-Resolve Link", systemImage: "arrow.clockwise")
+            Label("Refresh Link", systemImage: "arrow.clockwise")
         }
+        .disabled(item.downloadState.isActive)
 
         Divider()
 
@@ -1133,13 +1235,15 @@ private struct ResolvedFileRowView: View {
 
                 case .failed:
                     Button {
-                        vm.startDownload(for: item)
+                        vm.refreshLink(for: item, autoResume: true)
                     } label: {
-                        Label("Retry Download", systemImage: "arrow.clockwise")
+                        Label("Refresh & Retry", systemImage: "arrow.clockwise")
                             .font(.system(size: 11.5, weight: .medium))
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.blue)
                     .controlSize(.small)
+                    .help("Re-resolve expired session and restart download")
                 }
 
                 // Copy Link Button
@@ -1169,6 +1273,12 @@ private struct ResolvedFileRowView: View {
                     Button("Download with aria2c (\(item.effectiveThreads)× threads)") {
                         vm.startDownload(for: item)
                     }
+                    Button {
+                        vm.refreshLink(for: item)
+                    } label: {
+                        Label("Refresh Link", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(item.downloadState.isActive)
                     Button("Show Download Folder in Finder") {
                         vm.revealInFinder(for: item)
                     }
@@ -1432,11 +1542,29 @@ private struct FileDetailInspectorView: View {
 
                             HStack(spacing: 8) {
                                 switch item.downloadState {
-                                case .idle, .failed:
+                                case .idle:
                                     Button {
                                         vm.startDownload(for: item)
                                     } label: {
                                         Label("Download with aria2c (\(item.effectiveThreads)×)", systemImage: "arrow.down.circle.fill")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(.blue)
+
+                                    Button {
+                                        vm.refreshLink(for: item)
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .help("Refresh link & session")
+
+                                case .failed:
+                                    Button {
+                                        vm.refreshLink(for: item, autoResume: true)
+                                    } label: {
+                                        Label("Refresh & Retry", systemImage: "arrow.clockwise")
                                             .frame(maxWidth: .infinity)
                                     }
                                     .buttonStyle(.borderedProminent)
@@ -1481,6 +1609,14 @@ private struct FileDetailInspectorView: View {
                                         }
                                         .buttonStyle(.borderedProminent)
                                         .tint(.orange)
+
+                                        Button {
+                                            vm.refreshLink(for: item)
+                                        } label: {
+                                            Image(systemName: "arrow.clockwise")
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .help("Refresh expired session link before resuming")
 
                                         Button("Cancel") {
                                             vm.cancelDownload(for: item)

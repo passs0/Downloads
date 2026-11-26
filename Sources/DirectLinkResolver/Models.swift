@@ -22,6 +22,10 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case fileditch = "FileDitch"
     case workupload = "Workupload"
     case internetArchive = "Internet Archive"
+    case catbox = "Catbox"
+    case dropbox = "Dropbox"
+    case github = "GitHub"
+    case huggingface = "Hugging Face"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -46,6 +50,10 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fileditch: return "archivebox.fill"
         case .workupload: return "arrow.up.doc.fill"
         case .internetArchive: return "building.columns.fill"
+        case .catbox: return "cat.fill"
+        case .dropbox: return "shippingbox.fill"
+        case .github: return "chevron.left.forwardslash.chevron.right"
+        case .huggingface: return "cpu.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -70,6 +78,10 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fileditch: return .indigo
         case .workupload: return .purple
         case .internetArchive: return .teal
+        case .catbox: return .orange
+        case .dropbox: return .blue
+        case .github: return .primary
+        case .huggingface: return .yellow
         case .unknown: return .secondary
         }
     }
@@ -94,6 +106,10 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fichier: return 1
         case .workupload: return 8
         case .internetArchive: return 16
+        case .catbox: return 8
+        case .dropbox: return 8
+        case .github: return 8
+        case .huggingface: return 16
         case .unknown: return 4
         }
     }
@@ -118,6 +134,10 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .fileditch: return "Signed Direct Storage Link"
         case .workupload: return "Direct s*.workupload.com Link"
         case .internetArchive: return "Direct 16× Segmented CDN Link"
+        case .catbox: return "Direct Catbox CDN Link"
+        case .dropbox: return "Direct dl.dropboxusercontent.com Link"
+        case .github: return "Direct GitHub Release / Raw CDN"
+        case .huggingface: return "Direct 16× Segmented HF CDN Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -160,6 +180,14 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
             return .workupload
         } else if lower.contains("archive.org/") {
             return .internetArchive
+        } else if lower.contains("catbox.moe/") {
+            return .catbox
+        } else if lower.contains("dropbox.com/") || lower.contains("dropboxusercontent.com/") {
+            return .dropbox
+        } else if lower.contains("github.com/") || lower.contains("githubusercontent.com/") {
+            return .github
+        } else if lower.contains("huggingface.co/") || lower.contains("hf.co/") {
+            return .huggingface
         }
         return .unknown
     }

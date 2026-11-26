@@ -62,9 +62,17 @@ actor LinkResolverEngine {
             return try await resolveWorkupload(item: item, onProgress: onProgress)
         case .internetArchive:
             return try await resolveInternetArchive(item: item, onProgress: onProgress)
+        case .catbox:
+            return try await resolveCatbox(item: item, onProgress: onProgress)
+        case .dropbox:
+            return try await resolveDropbox(item: item, onProgress: onProgress)
+        case .github:
+            return try await resolveGitHub(item: item, onProgress: onProgress)
+        case .huggingface:
+            return try await resolveHuggingFace(item: item, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch, Workupload, Internet Archive."
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
             ])
         }
     }
@@ -2006,6 +2014,151 @@ actor LinkResolverEngine {
         }
 
         return results
+    }
+
+    // MARK: - Catbox Resolver
+
+    private func resolveCatbox(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard var comps = URLComponents(string: cleanURL) else { throw URLError(.badURL) }
+
+        if comps.host?.lowercased() == "catbox.moe" {
+            comps.host = "files.catbox.moe"
+        }
+        guard let directURL = comps.string else { throw URLError(.badURL) }
+
+        await onProgress("Probing Catbox CDN for byte-range & size…")
+        return [await buildProbedItem(item: item, directURL: directURL, referer: nil, maxThreads: 8)]
+    }
+
+    // MARK: - Dropbox Resolver
+
+    private func resolveDropbox(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard var comps = URLComponents(string: cleanURL) else { throw URLError(.badURL) }
+
+        var queryItems = (comps.queryItems ?? []).filter { $0.name != "dl" && $0.name != "raw" }
+        queryItems.append(URLQueryItem(name: "dl", value: "1"))
+        comps.queryItems = queryItems
+
+        guard let directURL = comps.string else { throw URLError(.badURL) }
+
+        await onProgress("Probing Dropbox CDN for direct link & size…")
+        return [await buildProbedItem(item: item, directURL: directURL, referer: cleanURL, maxThreads: 8)]
+    }
+
+    // MARK: - GitHub Resolver
+
+    private func resolveGitHub(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let url = URL(string: cleanURL) else { throw URLError(.badURL) }
+        let parts = url.pathComponents.filter { $0 != "/" }
+
+        // Handle github.com/<owner>/<repo>/releases/tag/<tag> or /releases/latest
+        if url.host?.lowercased().contains("github.com") == true,
+           parts.count >= 4,
+           parts[2] == "releases",
+           (parts[3] == "latest" || (parts[3] == "tag" && parts.count >= 5)) {
+            let owner = parts[0]
+            let repo = parts[1]
+            let apiPath = parts[3] == "latest"
+                ? "https://api.github.com/repos/\(owner)/\(repo)/releases/latest"
+                : "https://api.github.com/repos/\(owner)/\(repo)/releases/tags/\(parts[4])"
+
+            await onProgress("Fetching GitHub release assets…")
+            if let apiURL = URL(string: apiPath) {
+                var req = URLRequest(url: apiURL)
+                req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+                req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+                if let (data, _) = try? await performRequest(req),
+                   let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let assets = json["assets"] as? [[String: Any]], !assets.isEmpty {
+                    var results: [ResolvedFileItem] = []
+                    for (idx, asset) in assets.enumerated() {
+                        guard let name = asset["name"] as? String,
+                              let dlURL = asset["browser_download_url"] as? String else { continue }
+                        let sizeBytes = (asset["size"] as? NSNumber)?.int64Value ?? 0
+                        results.append(ResolvedFileItem(
+                            id: idx == 0 ? item.id : UUID(),
+                            sourceURL: dlURL,
+                            host: .github,
+                            fileName: name,
+                            sizeText: sizeBytes > 0 ? ByteCountFormatter.string(fromByteCount: sizeBytes, countStyle: .file) : "—",
+                            sizeBytes: sizeBytes > 0 ? sizeBytes : nil,
+                            directURL: dlURL,
+                            refererURL: cleanURL,
+                            resumability: .resumable(maxThreads: 8),
+                            status: .resolved,
+                            addedAt: item.addedAt
+                        ))
+                    }
+                    if !results.isEmpty { return results }
+                }
+            }
+        }
+
+        // Rewrite github.com/<owner>/<repo>/blob/<branch>/<path> -> raw.githubusercontent.com
+        var directURL = cleanURL
+        if url.host?.lowercased().contains("github.com") == true,
+           parts.count >= 5,
+           parts[2] == "blob" {
+            let owner = parts[0]
+            let repo = parts[1]
+            let rest = parts[3...].joined(separator: "/")
+            directURL = "https://raw.githubusercontent.com/\(owner)/\(repo)/\(rest)"
+        }
+
+        await onProgress("Probing GitHub CDN for byte-range & size…")
+        return [await buildProbedItem(item: item, directURL: directURL, referer: nil, maxThreads: 8)]
+    }
+
+    // MARK: - Hugging Face Resolver
+
+    private func resolveHuggingFace(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        var directURL = cleanURL
+            .replacingOccurrences(of: "https://hf.co/", with: "https://huggingface.co/")
+            .replacingOccurrences(of: "http://hf.co/", with: "https://huggingface.co/")
+
+        // Convert /blob/ web viewer URLs to /resolve/ download URLs
+        if directURL.contains("/blob/") {
+            directURL = directURL.replacingOccurrences(of: "/blob/", with: "/resolve/")
+        }
+
+        await onProgress("Probing Hugging Face CDN for byte-range & size…")
+        return [await buildProbedItem(item: item, directURL: directURL, referer: cleanURL, maxThreads: 16)]
+    }
+
+    private func buildProbedItem(
+        item: ResolvedFileItem,
+        directURL: String,
+        referer: String?,
+        maxThreads: Int
+    ) async -> ResolvedFileItem {
+        let probe = await probeDirectURLHeaders(urlString: directURL, referer: referer)
+        var resolved = item
+        resolved.fileName = probe.fileName ?? ResolvedFileItem.inferFilename(from: directURL)
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? item.sizeText
+        resolved.directURL = directURL
+        resolved.refererURL = referer
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: maxThreads)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return resolved
     }
 
     private func runPythonScript(pythonPath: String, code: String, args: [String]) async throws -> Data {

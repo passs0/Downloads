@@ -5,7 +5,7 @@
 <h1 align="center">Conduit</h1>
 
 <p align="center">
-  A native macOS direct-link resolver and multi-threaded download manager for 18 file hosts, powered by <code>aria2c</code>.
+  A native macOS direct-link resolver and multi-threaded download manager for 22 file hosts, powered by <code>aria2c</code>.
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ## What it does
 
-- **Resolves 18 file hosts:** Gofile, VikingFile, Pixeldrain, Buzzheavier, FuckingFast, DataNodes, DropDrive, Rootz, Send.cm/Send.now, AkiraBox, KrakenFiles, Qiwi, MegaDB, MediaFire, 1fichier, FileDitch, Workupload, and Internet Archive.
+- **Resolves 22 file hosts:** 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Pixeldrain, Qiwi, Rootz, Send.cm/Send.now, VikingFile, and Workupload.
 - **Multi-threaded `aria2c` downloads:** Built-in JSON-RPC `aria2c` manager with pause, resume, speed/ETA, and automatic `Cookie`/`Referer` forwarding.
 - **Resumability check:** Probes `Accept-Ranges: bytes` before downloading and exports ready-to-run `curl` / `aria2c` commands when needed.
 
