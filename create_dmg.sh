@@ -3,8 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-APP_NAME="Conduit"
-VERSION="${1:-1.0.4}"
+APP_NAME="Downloads"
+VERSION="${1:-1.1.0}"
 DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 DIST_DIR="dist"
 BUILD_DIR="build"
@@ -16,7 +16,7 @@ echo "==> Packaging ${DMG_NAME}..."
 rm -rf "${DIST_DIR}"
 mkdir -p "${DIST_DIR}"
 
-STAGING_DIR="$(mktemp -d -t conduit_dmg_staging.XXXXXX)"
+STAGING_DIR="$(mktemp -d -t downloads_dmg_staging.XXXXXX)"
 trap 'rm -rf "${STAGING_DIR}"' EXIT
 
 cp -R "${BUILD_DIR}/${APP_NAME}.app" "${STAGING_DIR}/"

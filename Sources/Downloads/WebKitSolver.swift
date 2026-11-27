@@ -34,7 +34,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "Conduit — Security Challenge Verification"
+        panel.title = "Downloads — Security Challenge Verification"
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false

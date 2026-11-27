@@ -17,11 +17,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct DirectLinkResolverApp: App {
+struct DownloadsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     var body: some Scene {
-        WindowGroup("Conduit") {
+        WindowGroup("Downloads") {
             ContentView()
         }
         .windowStyle(.titleBar)

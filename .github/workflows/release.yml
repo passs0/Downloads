@@ -40,7 +40,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF#refs/tags/v}"
           else
-            VERSION="1.0.1-${GITHUB_SHA::7}"
+            VERSION="1.1.0-${GITHUB_SHA::7}"
           fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
@@ -55,7 +55,7 @@ jobs:
       - name: Upload DMG Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Conduit-${{ steps.get_version.outputs.version }}-macOS
+          name: Downloads-${{ steps.get_version.outputs.version }}-macOS
           path: dist/*.dmg
           if-no-files-found: error
 
@@ -64,7 +64,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.dmg
-          name: "Conduit v${{ steps.get_version.outputs.version }}"
+          name: "Downloads v${{ steps.get_version.outputs.version }}"
           draft: false
           prerelease: false
           generate_release_notes: true

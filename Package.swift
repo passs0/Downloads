@@ -2,17 +2,17 @@
 import PackageDescription
 
 let package = Package(
-    name: "DirectLinkResolver",
+    name: "Downloads",
     platforms: [
         .macOS(.v14)
     ],
     products: [
-        .executable(name: "DirectLinkResolver", targets: ["DirectLinkResolver"])
+        .executable(name: "Downloads", targets: ["Downloads"])
     ],
     targets: [
         .executableTarget(
-            name: "DirectLinkResolver",
-            path: "Sources/DirectLinkResolver"
+            name: "Downloads",
+            path: "Sources/Downloads"
         )
     ]
 )

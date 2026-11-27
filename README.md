@@ -1,20 +1,20 @@
 <p align="center">
-  <img src="assets/icon_mac.png" width="160" height="160" alt="Conduit Icon" />
+  <img src="assets/icon_mac.png" width="160" height="160" alt="Downloads Icon" />
 </p>
 
-<h1 align="center">Conduit</h1>
+<h1 align="center">Downloads</h1>
 
 <p align="center">
   A native macOS direct-link resolver and multi-threaded download manager for 22 file hosts, powered by <code>aria2c</code>.
 </p>
 
 <p align="center">
-  <a href="https://github.com/passs0/Conduit/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Conduit?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
+  <a href="https://github.com/passs0/Downloads/releases/latest"><img src="https://img.shields.io/github/v/release/passs0/Downloads?label=Latest%20Release&color=007AFF" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/macOS-14.0%2B%20%7C%20Apple%20Silicon-black?logo=apple" alt="macOS 14.0+" />
 </p>
 
 <p align="center">
-  <img src="assets/preview.png" width="680" alt="Conduit" />
+  <img src="assets/preview.png" width="680" alt="Downloads" />
 </p>
 
 ---
@@ -27,13 +27,13 @@
 
 ## Install
 
-Download **`Conduit-1.0.4.dmg`** from [Releases](https://github.com/passs0/Conduit/releases/latest) and drag `Conduit.app` to `/Applications`.
+Download **`Downloads-1.1.0.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`) and `curl_cffi` (`pip install curl_cffi`).
 
 Or build and install from source:
 ```zsh
-git clone https://github.com/passs0/Conduit.git && cd Conduit
+git clone https://github.com/passs0/Downloads.git && cd Downloads
 ./build_app.sh
 ```
 
