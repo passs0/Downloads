@@ -1366,8 +1366,10 @@ actor LinkResolverEngine {
             await onProgress("Bypassing Send.now Cloudflare challenge in WebKit…")
             let wkResult = try await WebKitSolver.shared.solveSendCmPage(pageURL: "https://send.now/\(fileCode)")
             directURL = wkResult.directURL
-            if !wkResult.fileName.isEmpty {
+            if !wkResult.fileName.isEmpty && wkResult.fileName.lowercased() != "qr code" {
                 fileName = htmlDecode(wkResult.fileName)
+            } else {
+                fileName = ResolvedFileItem.inferFilename(from: wkResult.directURL)
             }
             if wkResult.sizeText != "—" && fallbackSize == "—" {
                 fallbackSize = wkResult.sizeText

@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 final class ResolverViewModel: ObservableObject {
     @Published var items: [ResolvedFileItem] = []
     @Published var selectedFilter: SidebarFilter = .all
-    @Published var selectedItemID: UUID?
+    @Published var selectedItemIDs: Set<UUID> = []
     @Published var urlInput: String = ""
     @Published var passwordInput: String = ""
     @Published var searchText: String = ""
@@ -74,9 +74,18 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    var selectedItems: [ResolvedFileItem] {
+        filteredItems.filter { selectedItemIDs.contains($0.id) }
+    }
+
     var selectedItem: ResolvedFileItem? {
-        guard let id = selectedItemID else { return filteredItems.first }
-        return items.first(where: { $0.id == id })
+        if selectedItemIDs.count == 1, let id = selectedItemIDs.first {
+            return filteredItems.first(where: { $0.id == id })
+        }
+        if selectedItemIDs.isEmpty {
+            return filteredItems.first
+        }
+        return nil
     }
 
     func count(for filter: SidebarFilter) -> Int {
@@ -133,8 +142,8 @@ final class ResolverViewModel: ObservableObject {
             newItems.append(item)
         }
 
-        if selectedItemID == nil, let first = newItems.first {
-            selectedItemID = first.id
+        if selectedItemIDs.isEmpty, let first = newItems.first {
+            selectedItemIDs = [first.id]
         }
 
         urlInput = ""
@@ -266,15 +275,25 @@ final class ResolverViewModel: ObservableObject {
     }
 
     func removeItem(_ item: ResolvedFileItem) {
-        let filesOnDisk = diskFiles(for: item)
-        if filesOnDisk.isEmpty {
-            performRemoveItem(item, deleteFiles: false)
+        removeItems([item])
+    }
+
+    func removeItems(_ targets: [ResolvedFileItem]) {
+        guard !targets.isEmpty else { return }
+        let allDiskFiles = targets.flatMap { diskFiles(for: $0) }
+        if allDiskFiles.isEmpty {
+            performRemoveItems(targets, deleteFiles: false)
             return
         }
 
         let alert = NSAlert()
-        alert.messageText = "Remove “\(item.fileName)”?"
-        alert.informativeText = "This item has downloaded data on disk. Do you also want to delete the file(s) from disk?"
+        if targets.count == 1, let single = targets.first {
+            alert.messageText = "Remove “\(single.fileName)”?"
+            alert.informativeText = "This item has downloaded data on disk. Do you also want to delete the file(s) from disk?"
+        } else {
+            alert.messageText = "Remove \(targets.count) Selected Items?"
+            alert.informativeText = "Some selected items have downloaded data on disk. Do you also want to delete those file(s) from disk?"
+        }
         alert.alertStyle = .warning
 
         let deleteBtn = alert.addButton(withTitle: "Remove & Delete Files")
@@ -285,29 +304,33 @@ final class ResolverViewModel: ObservableObject {
         let response = alert.runModal()
         switch response {
         case .alertFirstButtonReturn:
-            performRemoveItem(item, deleteFiles: true)
+            performRemoveItems(targets, deleteFiles: true)
         case .alertSecondButtonReturn:
-            performRemoveItem(item, deleteFiles: false)
+            performRemoveItems(targets, deleteFiles: false)
         default:
             break
         }
     }
 
-    private func performRemoveItem(_ item: ResolvedFileItem, deleteFiles: Bool) {
-        let filesToDelete = deleteFiles ? diskFiles(for: item) : []
-        let gid = item.downloadState.gid
+    private func performRemoveItems(_ targets: [ResolvedFileItem], deleteFiles: Bool) {
+        let removeIDs = Set(targets.map(\.id))
+        let filesToDelete = deleteFiles ? targets.flatMap { diskFiles(for: $0) } : []
+        let gids = targets.compactMap { $0.downloadState.gid }
 
-        items.removeAll { $0.id == item.id }
-        if selectedItemID == item.id {
-            selectedItemID = items.first?.id
+        items.removeAll { removeIDs.contains($0.id) }
+        selectedItemIDs.subtract(removeIDs)
+        if selectedItemIDs.isEmpty, let first = filteredItems.first {
+            selectedItemIDs = [first.id]
         }
         if case .host(let h) = selectedFilter, count(for: .host(h)) == 0 {
             selectedFilter = .all
         }
 
         Task {
-            if let gid {
+            for gid in gids {
                 await Aria2DownloadManager.shared.cancelDownload(gid: gid)
+            }
+            if !gids.isEmpty {
                 try? await Task.sleep(nanoseconds: 100_000_000)
             }
             if deleteFiles {
@@ -315,7 +338,10 @@ final class ResolverViewModel: ObservableObject {
                     try? FileManager.default.removeItem(at: url)
                 }
                 if !filesToDelete.isEmpty {
-                    showToast("Removed and deleted \(item.fileName) from disk")
+                    let msg = targets.count == 1
+                        ? "Removed and deleted \(targets[0].fileName) from disk"
+                        : "Removed \(targets.count) items and deleted files from disk"
+                    showToast(msg)
                 }
             }
         }
@@ -383,14 +409,40 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    private func normalizedComparisonName(_ raw: String) -> String {
+        let decoded = raw.removingPercentEncoding ?? raw
+        let lower = decoded.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let unified = lower
+            .replacingOccurrences(of: "_", with: " ")
+            .replacingOccurrences(of: "+", with: " ")
+        return unified
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
     private func isSameFile(_ a: ResolvedFileItem, _ b: ResolvedFileItem) -> Bool {
-        let nameA = a.fileName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let nameB = b.fileName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !nameA.isEmpty, nameA != "unknown", nameA == nameB else { return false }
-        if let sa = a.sizeBytes, let sb = b.sizeBytes, sa > 0, sb > 0 {
-            return abs(sa - sb) <= 1024
+        let nameA = normalizedComparisonName(a.fileName)
+        let nameB = normalizedComparisonName(b.fileName)
+        guard !nameA.isEmpty, nameA != "unknown", !nameB.isEmpty, nameB != "unknown" else { return false }
+
+        if nameA == nameB {
+            if let sa = a.sizeBytes, let sb = b.sizeBytes, sa > 0, sb > 0 {
+                return abs(sa - sb) <= 1024
+            }
+            return true
         }
-        return true
+
+        // Fallback: exact byte-size + extension match for files > 1 MB (handles Send.cm / host filename mangling)
+        if let sa = a.sizeBytes, let sb = b.sizeBytes, sa > 1_048_576, sa == sb {
+            let extA = (nameA as NSString).pathExtension
+            let extB = (nameB as NSString).pathExtension
+            if !extA.isEmpty && extA == extB {
+                return true
+            }
+        }
+
+        return false
     }
 
     private func existingCompletedPath(for candidate: ResolvedFileItem) -> String? {
@@ -405,6 +457,25 @@ final class ResolverViewModel: ObservableObject {
         let aria2URL = downloadDirectory.appendingPathComponent(cleanName + ".aria2")
         if FileManager.default.fileExists(atPath: fileURL.path) && !FileManager.default.fileExists(atPath: aria2URL.path) {
             return fileURL.path
+        }
+
+        let targetNorm = normalizedComparisonName(cleanName)
+        let targetExt = (targetNorm as NSString).pathExtension
+        if let dirContents = try? FileManager.default.contentsOfDirectory(at: downloadDirectory, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) {
+            for url in dirContents where url.pathExtension.lowercased() != "aria2" {
+                let aria2Companion = downloadDirectory.appendingPathComponent(url.lastPathComponent + ".aria2")
+                guard !FileManager.default.fileExists(atPath: aria2Companion.path) else { continue }
+                let entryNorm = normalizedComparisonName(url.lastPathComponent)
+                if entryNorm == targetNorm {
+                    return url.path
+                }
+                if let expectedSize = candidate.sizeBytes, expectedSize > 1_048_576,
+                   !targetExt.isEmpty, (entryNorm as NSString).pathExtension == targetExt,
+                   let vals = try? url.resourceValues(forKeys: [.fileSizeKey]),
+                   let diskSize = vals.fileSize, Int64(diskSize) == expectedSize {
+                    return url.path
+                }
+            }
         }
         return nil
     }
@@ -433,8 +504,9 @@ final class ResolverViewModel: ObservableObject {
         let gids = toRemove.compactMap { $0.downloadState.gid }
 
         items.removeAll { removeIDs.contains($0.id) }
-        if let sel = selectedItemID, !items.contains(where: { $0.id == sel }) {
-            selectedItemID = items.first?.id
+        selectedItemIDs.subtract(removeIDs)
+        if selectedItemIDs.isEmpty, let first = filteredItems.first {
+            selectedItemIDs = [first.id]
         }
         if case .host(let h) = selectedFilter, count(for: .host(h)) == 0 {
             selectedFilter = .all
@@ -505,7 +577,7 @@ final class ResolverViewModel: ObservableObject {
             status: .resolved
         )
         items.insert(subItem, at: 0)
-        selectedItemID = subItem.id
+        selectedItemIDs = [subItem.id]
         startDownload(for: subItem)
     }
 
@@ -923,14 +995,29 @@ struct ContentView: View {
 
                         Divider()
 
-                        if let selected = vm.selectedItem {
+                        let selected = vm.selectedItems
+                        if !selected.isEmpty {
                             Button {
-                                vm.refreshLink(for: selected)
+                                for item in selected where !item.downloadState.isActive {
+                                    vm.refreshLink(for: item)
+                                }
                             } label: {
-                                Label("Refresh Selected Link", systemImage: "arrow.clockwise")
+                                Label(
+                                    selected.count > 1 ? "Refresh Selected (\(selected.count))" : "Refresh Selected Link",
+                                    systemImage: "arrow.clockwise"
+                                )
                             }
                             .keyboardShortcut("r", modifiers: [.command])
-                            .disabled(selected.downloadState.isActive)
+                            .disabled(selected.allSatisfy { $0.downloadState.isActive })
+
+                            Button(role: .destructive) {
+                                vm.removeItems(selected)
+                            } label: {
+                                Label(
+                                    selected.count > 1 ? "Remove Selected (\(selected.count))…" : "Remove Selected…",
+                                    systemImage: "trash"
+                                )
+                            }
                         }
 
                         Button {
@@ -1199,7 +1286,7 @@ private struct MainListAreaView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            List(selection: $vm.selectedItemID) {
+            List(selection: $vm.selectedItemIDs) {
                 ForEach(vm.filteredItems) { item in
                     ResolvedFileRowView(item: item, vm: vm)
                         .id("\(item.id)-\(item.downloadState.layoutPhase)")
@@ -1211,8 +1298,9 @@ private struct MainListAreaView: View {
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
             .onDeleteCommand {
-                if let selected = vm.selectedItem {
-                    vm.removeItem(selected)
+                let targets = vm.selectedItems
+                if !targets.isEmpty {
+                    vm.removeItems(targets)
                 }
             }
         }
@@ -1220,6 +1308,47 @@ private struct MainListAreaView: View {
 
     @ViewBuilder
     private func rowContextMenu(for item: ResolvedFileItem) -> some View {
+        let multiSelected = vm.selectedItems
+        if multiSelected.count > 1 && vm.selectedItemIDs.contains(item.id) {
+            Button {
+                for target in multiSelected where target.status.isResolved && !target.downloadState.isActive && !target.downloadState.isCompleted {
+                    vm.startDownload(for: target)
+                }
+            } label: {
+                Label("Download \(multiSelected.count) Selected Items", systemImage: "arrow.down.circle")
+            }
+
+            Button {
+                let links = multiSelected.filter { $0.status.isResolved && !$0.directURL.isEmpty }.map(\.directURL)
+                if !links.isEmpty {
+                    vm.copyToClipboard(links.joined(separator: "\n"), label: "Copied \(links.count) direct links")
+                }
+            } label: {
+                Label("Copy \(multiSelected.count) Direct Links", systemImage: "doc.on.doc")
+            }
+
+            Button {
+                for target in multiSelected where !target.downloadState.isActive {
+                    vm.refreshLink(for: target)
+                }
+            } label: {
+                Label("Refresh \(multiSelected.count) Selected Links", systemImage: "arrow.clockwise")
+            }
+
+            Divider()
+
+            Button(role: .destructive) {
+                vm.removeItems(multiSelected)
+            } label: {
+                Label("Remove \(multiSelected.count) Selected Items…", systemImage: "trash")
+            }
+        } else {
+            singleRowContextMenu(for: item)
+        }
+    }
+
+    @ViewBuilder
+    private func singleRowContextMenu(for item: ResolvedFileItem) -> some View {
         if item.status.isResolved {
             Button {
                 vm.startDownload(for: item)
@@ -1727,17 +1856,74 @@ private struct FileDetailInspectorView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                if let item = vm.selectedItem {
+                let multiSelected = vm.selectedItems
+                if multiSelected.count > 1 {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.on.doc.fill")
+                                .font(.system(size: 28))
+                                .foregroundStyle(.blue)
+                                .frame(width: 44, height: 44)
+
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("\(multiSelected.count) Items Selected")
+                                    .font(.system(size: 14, weight: .semibold))
+                                let totalBytes = multiSelected.compactMap(\.sizeBytes).reduce(0, +)
+                                if totalBytes > 0 {
+                                    Text("Total: \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))")
+                                        .font(.system(size: 12))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+
+                        Divider()
+
+                        VStack(spacing: 8) {
+                            Button {
+                                for target in multiSelected where target.status.isResolved && !target.downloadState.isActive && !target.downloadState.isCompleted {
+                                    vm.startDownload(for: target)
+                                }
+                            } label: {
+                                Label("Download Selected", systemImage: "arrow.down.circle.fill")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button {
+                                for target in multiSelected where !target.downloadState.isActive {
+                                    vm.refreshLink(for: target)
+                                }
+                            } label: {
+                                Label("Refresh Selected Links", systemImage: "arrow.clockwise")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+
+                            Button(role: .destructive) {
+                                vm.removeItems(multiSelected)
+                            } label: {
+                                Label("Remove \(multiSelected.count) Selected…", systemImage: "trash")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                } else if let item = vm.selectedItem {
                     // Header Card
-                    HStack(spacing: 12) {
+                    HStack(alignment: .top, spacing: 12) {
                         Image(nsImage: item.finderIcon)
                             .resizable()
                             .aspectRatio(contentMode: .fit)
                             .frame(width: 44, height: 44)
 
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 6) {
                             Text(item.fileName)
                                 .font(.system(size: 13.5, weight: .semibold))
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                             HStack(spacing: 6) {
                                 HostBadgeView(host: item.host)

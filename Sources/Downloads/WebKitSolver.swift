@@ -411,8 +411,16 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
             var title = document.title || "";
             var btn = document.querySelector("#downloadbtn, button[type='submit'][name='method_free'], input[type='submit']");
             var randInput = document.querySelector("input[name='rand']");
-            var qr = document.querySelector("#qr, .modal-title");
+            var qr = document.querySelector("h6#qr.modal-title, #qr");
             var nameText = qr ? (qr.innerText || "").trim() : "";
+            if (!nameText || nameText.toLowerCase() === "qr code" || nameText.toLowerCase() === "share") {
+                var cleanTitle = title.replace(/\\s*-\\s*Send\\.(now|cm).*$/i, "").replace(/^Download\\s+/i, "").trim();
+                if (cleanTitle && !cleanTitle.toLowerCase().includes("just a moment") && !cleanTitle.toLowerCase().includes("send.")) {
+                    nameText = cleanTitle;
+                } else {
+                    nameText = "";
+                }
+            }
             var btnText = btn ? (btn.innerText || btn.value || "").trim() : "";
             var box = Array.from(document.querySelectorAll("div")).find(e => {
                 var r = e.getBoundingClientRect();
