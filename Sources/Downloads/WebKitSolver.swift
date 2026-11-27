@@ -32,13 +32,16 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
     private func setupSolverPanel(rect: NSRect) {
         let panel = NSPanel(
             contentRect: rect,
-            styleMask: [.titled, .closable, .utilityWindow],
+            styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Downloads — Security Challenge Verification"
-        panel.isFloatingPanel = true
-        panel.hidesOnDeactivate = false
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.alphaValue = 0.01
+        panel.ignoresMouseEvents = true
+        panel.hasShadow = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
         panel.isReleasedWhenClosed = false
         panel.contentView = webView
         if let screen = NSScreen.main {
@@ -54,7 +57,8 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         if webView.superview !== solverWindow.contentView {
             solverWindow.contentView = webView
         }
-        solverWindow.makeKeyAndOrderFront(nil)
+        // Keep the solver window silent and behind other windows so WebKit stays active without popping up.
+        solverWindow.orderBack(nil)
     }
 
     private func hideSolverWindow() {
@@ -65,7 +69,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         if solverWindow.isVisible {
             solverWindow.orderOut(nil)
         } else {
-            solverWindow.makeKeyAndOrderFront(nil)
+            solverWindow.orderBack(nil)
         }
     }
 
