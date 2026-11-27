@@ -1385,8 +1385,11 @@ actor LinkResolverEngine {
         await onProgress("Probing datatransfer.to CDN for byte-range & size…")
         let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: "https://send.now/\(fileCode)")
 
+        let urlFileName = ResolvedFileItem.inferFilename(from: finalDirect)
+        let hasValidURLFileName = !urlFileName.isEmpty && urlFileName != finalDirect && urlFileName.contains(".")
+
         var resolved = item
-        resolved.fileName = probe.fileName ?? fileName
+        resolved.fileName = probe.fileName ?? (hasValidURLFileName ? urlFileName : fileName)
         resolved.sizeBytes = probe.contentLength
         resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
         resolved.directURL = finalDirect
