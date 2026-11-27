@@ -242,7 +242,7 @@ actor LinkResolverEngine {
     }
 
     private func postVikingTurnstileToken(pageURL: String, token: String) async throws -> Data {
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         if FileManager.default.isExecutableFile(atPath: pythonPath) {
             let pyCode = """
             import sys
@@ -419,7 +419,7 @@ actor LinkResolverEngine {
         contentID: String,
         password: String?
     ) async throws -> [ResolvedFileItem] {
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let scriptDir = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link"
         guard FileManager.default.fileExists(atPath: pythonPath) else {
             throw NSError(domain: "Gofile", code: 500, userInfo: [
@@ -636,7 +636,7 @@ actor LinkResolverEngine {
         await onProgress("Fetching signed HTMX download token from Buzzheavier…")
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
 
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from urllib.parse import urlparse
@@ -739,7 +739,7 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Requesting direct CDN link from FuckingFast…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from urllib.parse import urlparse
@@ -832,7 +832,7 @@ actor LinkResolverEngine {
         await onProgress("Resolving MediaFire download link…")
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
 
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import base64, json, re, sys
         from curl_cffi import requests
@@ -950,7 +950,7 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Completing DataNodes 5s countdown & token exchange…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys, time
         from urllib.parse import unquote, urlparse
@@ -1099,7 +1099,7 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Requesting 24-hour signed token from DropDrive API…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, sys
         from curl_cffi import requests
@@ -1201,7 +1201,7 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Resolving Rootz Alcyone CDN redirect…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from urllib.parse import parse_qs, unquote, urlparse
@@ -1295,7 +1295,7 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Exchanging Send.now download token for direct stream…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from urllib.parse import unquote, urlparse
@@ -1416,7 +1416,7 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Requesting signed storage URL from AkiraBox API…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from curl_cffi import requests
@@ -1510,7 +1510,7 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Exchanging KrakenFiles token for krakencloud.net CDN link…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from curl_cffi import requests
@@ -1660,7 +1660,7 @@ actor LinkResolverEngine {
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
         await onProgress("Checking MegaDB download page…")
 
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import json, re, sys
         from curl_cffi import requests
@@ -1752,7 +1752,7 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Solving Workupload security challenge & querying API…")
-        let pythonPath = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link/.venv/bin/python3"
+        let pythonPath = Self.resolvePython3Path()
         let pyScript = """
         import hashlib, json, re, sys
         from curl_cffi import requests
@@ -2161,6 +2161,19 @@ actor LinkResolverEngine {
         return resolved
     }
 
+    private static func resolvePython3Path() -> String {
+        let candidates = [
+            "/opt/homebrew/bin/python3",
+            "/usr/local/bin/python3",
+            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
+            "/usr/bin/python3"
+        ]
+        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
+            return path
+        }
+        return "/usr/bin/python3"
+    }
+
     private func runPythonScript(pythonPath: String, code: String, args: [String]) async throws -> Data {
         try await Task.detached(priority: .userInitiated) {
             let proc = Process()
@@ -2168,10 +2181,12 @@ actor LinkResolverEngine {
             proc.arguments = ["-c", code] + args
             let outPipe = Pipe()
             proc.standardOutput = outPipe
-            proc.standardError = Pipe()
+            proc.standardError = FileHandle.nullDevice
             try proc.run()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            try? outPipe.fileHandleForReading.close()
             proc.waitUntilExit()
-            return outPipe.fileHandleForReading.readDataToEndOfFile()
+            return data
         }.value
     }
 

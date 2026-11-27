@@ -531,7 +531,7 @@ final class ResolverViewModel: ObservableObject {
     private func pollActiveDownloads() async {
         let tracked = items.compactMap { item -> (UUID, String)? in
             switch item.downloadState {
-            case .downloading(let gid, _, _, _, _), .paused(let gid, _, _):
+            case .downloading(let gid, _, _, _, _):
                 return (item.id, gid)
             default:
                 return nil

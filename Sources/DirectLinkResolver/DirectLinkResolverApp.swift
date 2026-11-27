@@ -8,9 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        Task {
-            await Aria2DownloadManager.shared.shutdownDaemon()
-        }
+        Aria2DownloadManager.shared.shutdownDaemonSync()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

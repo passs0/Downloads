@@ -68,10 +68,11 @@ actor Aria2DownloadManager {
             "--max-concurrent-downloads=5",
             "--quiet=true"
         ]
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
+        proc.standardOutput = FileHandle.nullDevice
+        proc.standardError = FileHandle.nullDevice
         try proc.run()
         self.daemonProcess = proc
+        Self.activeDaemonPID = proc.processIdentifier
 
         // Wait up to 2 seconds for RPC server to accept connections
         for _ in 1...10 {
@@ -163,11 +164,22 @@ actor Aria2DownloadManager {
         )
     }
 
+    private nonisolated(unsafe) static var activeDaemonPID: Int32 = 0
+
     func shutdownDaemon() {
         if let proc = daemonProcess, proc.isRunning {
             proc.terminate()
         }
         daemonProcess = nil
+        Self.activeDaemonPID = 0
+    }
+
+    nonisolated func shutdownDaemonSync() {
+        let pid = Self.activeDaemonPID
+        if pid > 0 {
+            kill(pid, SIGTERM)
+            Self.activeDaemonPID = 0
+        }
     }
 
     private func callRPC(method: String, params: [Any]) async throws -> Any? {
