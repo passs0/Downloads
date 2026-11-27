@@ -2298,4 +2298,109 @@ actor LinkResolverEngine {
             .replacingOccurrences(of: "&gt;", with: ">")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
+
+    // MARK: - JDownloader .dlc Container Decryption
+
+    func decryptDLC(fileURL: URL) async throws -> [String] {
+        let accessed = fileURL.startAccessingSecurityScopedResource()
+        defer { if accessed { fileURL.stopAccessingSecurityScopedResource() } }
+
+        let data = try Data(contentsOf: fileURL)
+        guard let raw = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .ascii) else {
+            throw NSError(domain: "DLCParser", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Could not read .dlc file as text."
+            ])
+        }
+        return try await decryptDLC(content: raw)
+    }
+
+    func decryptDLC(content rawContent: String) async throws -> [String] {
+        let trimmed = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "DLCParser", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "The .dlc file is empty."
+            ])
+        }
+
+        // Fast path: unencrypted XML or plain URL list inside the container
+        if trimmed.contains("<url>") || trimmed.contains("http://") || trimmed.contains("https://") {
+            let directLinks = extractPlainURLs(from: trimmed)
+            if !directLinks.isEmpty {
+                return directLinks
+            }
+        }
+
+        // Standard encrypted JDownloader DLC container: decrypt via dcrypt.it
+        guard let apiURL = URL(string: "https://dcrypt.it/decrypt/paste") else {
+            throw URLError(.badURL)
+        }
+
+        var formAllowed = CharacterSet.alphanumerics
+        formAllowed.insert(charactersIn: "-._~")
+        let encodedBody = "content=" + (trimmed.addingPercentEncoding(withAllowedCharacters: formAllowed) ?? trimmed)
+
+        var req = URLRequest(url: apiURL)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        req.httpBody = encodedBody.data(using: .utf8)
+        req.timeoutInterval = 20
+
+        let (respData, _) = try await performRequest(req)
+        guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any] else {
+            throw NSError(domain: "DLCParser", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid response from DLC decryption service."
+            ])
+        }
+
+        if let formErrors = json["form_errors"] as? [String: Any],
+           let contentErrs = formErrors["content"] as? [String],
+           let firstErr = contentErrs.first {
+            throw NSError(domain: "DLCParser", code: 422, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid .dlc file: \(firstErr)"
+            ])
+        }
+
+        if let err = json["error"] as? String {
+            throw NSError(domain: "DLCParser", code: 422, userInfo: [
+                NSLocalizedDescriptionKey: err
+            ])
+        }
+
+        var links: [String] = []
+        if let success = json["success"] as? [String: Any] {
+            if let arr = success["links"] as? [String] {
+                links = arr
+            } else if let dict = success["links"] as? [String: Any] {
+                links = dict.values.compactMap { $0 as? String }
+            }
+        }
+
+        let cleaned = Array(NSOrderedSet(array: links.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter {
+            $0.hasPrefix("http://") || $0.hasPrefix("https://")
+        })) as? [String] ?? []
+
+        guard !cleaned.isEmpty else {
+            throw NSError(domain: "DLCParser", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No download links found inside .dlc container."
+            ])
+        }
+        return cleaned
+    }
+
+    private func extractPlainURLs(from text: String) -> [String] {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else {
+            return []
+        }
+        let range = NSRange(text.startIndex..<text.endIndex, in: text)
+        var urls: [String] = []
+        var seen = Set<String>()
+        for match in detector.matches(in: text, options: [], range: range) {
+            if let u = match.url?.absoluteString, (u.hasPrefix("http://") || u.hasPrefix("https://")), !seen.contains(u) {
+                seen.insert(u)
+                urls.append(u)
+            }
+        }
+        return urls
+    }
 }

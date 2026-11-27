@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class ResolverViewModel: ObservableObject {
@@ -518,6 +519,101 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    func openDLCFilePanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Open .dlc Container"
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = true
+        if let dlcType = UTType(filenameExtension: "dlc") {
+            panel.allowedContentTypes = [dlcType]
+        }
+
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                importDLCFile(at: url)
+            }
+        }
+    }
+
+    func importDLCFile(at url: URL) {
+        let fileName = url.lastPathComponent
+        showToast("Decrypting \(fileName)…")
+        Task {
+            do {
+                let links = try await LinkResolverEngine.shared.decryptDLC(fileURL: url)
+                addAndResolveURLs(
+                    from: links.joined(separator: "\n"),
+                    password: passwordInput.isEmpty ? nil : passwordInput
+                )
+                showToast("Imported \(links.count) link\(links.count == 1 ? "" : "s") from \(fileName)")
+            } catch {
+                showToast("DLC error: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func handleDrop(providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { [weak self] item, _ in
+                    let url: URL?
+                    if let data = item as? Data {
+                        url = URL(dataRepresentation: data, relativeTo: nil)
+                    } else {
+                        url = item as? URL
+                    }
+                    guard let fileURL = url else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if fileURL.pathExtension.lowercased() == "dlc" {
+                            self.importDLCFile(at: fileURL)
+                        } else if let text = try? String(contentsOf: fileURL, encoding: .utf8) {
+                            self.addAndResolveURLs(from: text, password: self.passwordInput.isEmpty ? nil : self.passwordInput)
+                        }
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { [weak self] item, _ in
+                    let urlStr: String?
+                    if let url = item as? URL {
+                        urlStr = url.absoluteString
+                    } else if let data = item as? Data {
+                        urlStr = URL(dataRepresentation: data, relativeTo: nil)?.absoluteString
+                    } else {
+                        urlStr = nil
+                    }
+                    guard let s = urlStr else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.addAndResolveURLs(from: s, password: self.passwordInput.isEmpty ? nil : self.passwordInput)
+                    }
+                }
+            } else if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { [weak self] item, _ in
+                    let text: String?
+                    if let s = item as? String {
+                        text = s
+                    } else if let data = item as? Data {
+                        text = String(data: data, encoding: .utf8)
+                    } else {
+                        text = nil
+                    }
+                    guard let s = text else { return }
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        self.addAndResolveURLs(from: s, password: self.passwordInput.isEmpty ? nil : self.passwordInput)
+                    }
+                }
+            }
+        }
+        return handled
+    }
+
     private func startProgressPollingLoop() {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -728,6 +824,12 @@ struct ContentView: View {
 
                     Menu {
                         Button {
+                            vm.openDLCFilePanel()
+                        } label: {
+                            Label("Open .dlc File…", systemImage: "doc.badge.plus")
+                        }
+
+                        Button {
                             vm.chooseDownloadDirectory()
                         } label: {
                             Label("Choose Download Folder…", systemImage: "folder")
@@ -777,6 +879,29 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .frame(minWidth: 860, minHeight: 580)
+        .onDrop(of: [.fileURL, .url, .plainText], isTargeted: nil) { providers in
+            vm.handleDrop(providers: providers)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openDLCPanel)) { _ in
+            vm.openDLCFilePanel()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .openDLCFiles)) { note in
+            if let urls = note.object as? [URL] {
+                for url in urls {
+                    vm.importDLCFile(at: url)
+                }
+                AppDelegate.pendingDLCURLs.removeAll()
+            }
+        }
+        .onAppear {
+            if !AppDelegate.pendingDLCURLs.isEmpty {
+                let pending = AppDelegate.pendingDLCURLs
+                AppDelegate.pendingDLCURLs.removeAll()
+                for url in pending {
+                    vm.importDLCFile(at: url)
+                }
+            }
+        }
     }
 }
 
