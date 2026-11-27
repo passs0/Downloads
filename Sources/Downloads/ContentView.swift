@@ -12,7 +12,13 @@ struct GroupedFileRow: Identifiable {
 
 @MainActor
 final class ResolverViewModel: ObservableObject {
-    @Published var items: [ResolvedFileItem] = []
+    @Published var items: [ResolvedFileItem] = [] {
+        didSet {
+            if !isRestoringLibrary {
+                scheduleSaveLibrary()
+            }
+        }
+    }
     @Published var selectedFilter: SidebarFilter = .all
     @Published var selectedItemIDs: Set<UUID> = []
     @Published var preferredMirrorIDs: [String: UUID] = [:]
@@ -23,16 +29,117 @@ final class ResolverViewModel: ObservableObject {
     @Published var showInspector: Bool = true
     @Published var statusBannerText: String?
     @Published var downloadDirectory: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
+        ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads") {
+        didSet {
+            UserDefaults.standard.set(downloadDirectory.path, forKey: "DownloadsFolderPath")
+        }
+    }
 
     private var pollTask: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
+    private var isRestoringLibrary = false
+    private var terminateObserver: NSObjectProtocol?
+
+    private static var libraryFileURL: URL {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
+        let dir = appSupport.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("library.json")
+    }
 
     init() {
+        if let savedPath = UserDefaults.standard.string(forKey: "DownloadsFolderPath"),
+           FileManager.default.fileExists(atPath: savedPath) {
+            self.downloadDirectory = URL(fileURLWithPath: savedPath, isDirectory: true)
+        }
+        loadLibrary()
         startProgressPollingLoop()
+        terminateObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.willTerminateNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.saveLibraryNow()
+            }
+        }
     }
 
     deinit {
         pollTask?.cancel()
+        saveTask?.cancel()
+        if let obs = terminateObserver {
+            NotificationCenter.default.removeObserver(obs)
+        }
+    }
+
+    private func scheduleSaveLibrary() {
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveLibraryNow()
+        }
+    }
+
+    private func saveLibraryNow() {
+        let snapshot = items
+        let url = Self.libraryFileURL
+        Task.detached(priority: .utility) {
+            if let data = try? JSONEncoder().encode(snapshot) {
+                try? data.write(to: url, options: .atomic)
+            }
+        }
+    }
+
+    private func loadLibrary() {
+        guard let data = try? Data(contentsOf: Self.libraryFileURL),
+              var loaded = try? JSONDecoder().decode([ResolvedFileItem].self, from: data) else {
+            return
+        }
+
+        isRestoringLibrary = true
+        var toReResolve: [ResolvedFileItem] = []
+
+        for idx in loaded.indices {
+            if case .resolving = loaded[idx].status {
+                loaded[idx].status = .queued
+                toReResolve.append(loaded[idx])
+            } else if case .queued = loaded[idx].status {
+                toReResolve.append(loaded[idx])
+            }
+
+            switch loaded[idx].downloadState {
+            case .starting:
+                loaded[idx].downloadState = .idle
+            case .downloading(let gid, let completed, let total, _, _):
+                let controlPath = downloadDirectory.appendingPathComponent(loaded[idx].fileName + ".aria2").path
+                if FileManager.default.fileExists(atPath: controlPath) {
+                    loaded[idx].downloadState = .paused(gid: gid, completedBytes: completed, totalBytes: total)
+                } else {
+                    loaded[idx].downloadState = .idle
+                }
+            default:
+                break
+            }
+
+            if !loaded[idx].downloadState.isCompleted,
+               let completedPath = existingCompletedPath(for: loaded[idx]) {
+                loaded[idx].downloadState = .completed(localPath: completedPath)
+            }
+        }
+
+        items = loaded
+        isRestoringLibrary = false
+
+        if selectedItemIDs.isEmpty, let first = groupedRows.first?.primary {
+            selectedItemIDs = [first.id]
+        }
+
+        for pending in toReResolve {
+            resolveSingleItem(pending, password: passwordInput.isEmpty ? nil : passwordInput)
+        }
     }
 
     var filteredItems: [ResolvedFileItem] {

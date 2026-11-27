@@ -193,7 +193,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-enum ResumabilityCapability: Equatable {
+enum ResumabilityCapability: Equatable, Codable {
     case unknown
     case resumable(maxThreads: Int)
     case singleStreamOnly(reason: String)
@@ -242,7 +242,7 @@ enum ResumabilityCapability: Equatable {
     }
 }
 
-enum DownloadState: Equatable {
+enum DownloadState: Equatable, Codable {
     case idle
     case starting
     case downloading(gid: String, completedBytes: Int64, totalBytes: Int64, speedBytesPerSec: Int64, connections: Int)
@@ -346,7 +346,7 @@ struct ArchiveEntry: Identifiable, Hashable, Codable {
     }
 }
 
-enum ResolutionStatus: Equatable {
+enum ResolutionStatus: Equatable, Codable {
     case queued
     case resolving(step: String)
     case resolved
@@ -368,7 +368,7 @@ enum ResolutionStatus: Equatable {
     }
 }
 
-struct ResolvedFileItem: Identifiable, Equatable {
+struct ResolvedFileItem: Identifiable, Equatable, Codable {
     let id: UUID
     let sourceURL: String
     let host: SupportedHost

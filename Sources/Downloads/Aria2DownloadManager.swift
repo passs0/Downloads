@@ -86,6 +86,18 @@ actor Aria2DownloadManager {
     func startDownload(for item: ResolvedFileItem, directory: URL) async throws -> String {
         try await ensureDaemonRunning()
 
+        let targetURL = directory.appendingPathComponent(item.fileName)
+        let controlURL = directory.appendingPathComponent(item.fileName + ".aria2")
+        await removeConflictingTasks(forPath: targetURL.path)
+
+        let fileExists = FileManager.default.fileExists(atPath: targetURL.path)
+        let controlExists = FileManager.default.fileExists(atPath: controlURL.path)
+
+        // Only enable continue=true when resuming with an existing .aria2 control file or starting fresh.
+        // If a leftover file exists without a .aria2 control file, allow overwrite with continue=false so aria2c never aborts.
+        let shouldContinue = (fileExists && !controlExists) ? false : item.resumability.isResumable
+        let allowOverwrite = !controlExists
+
         let threads = item.effectiveThreads
         var options: [String: Any] = [
             "dir": directory.path,
@@ -93,7 +105,9 @@ actor Aria2DownloadManager {
             "max-connection-per-server": "\(threads)",
             "split": "\(threads)",
             "min-split-size": "4M",
-            "continue": item.resumability.isResumable ? "true" : "false",
+            "continue": shouldContinue ? "true" : "false",
+            "allow-overwrite": allowOverwrite ? "true" : "false",
+            "auto-file-renaming": "false",
             "file-allocation": "none",
             "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         ]
@@ -116,6 +130,26 @@ actor Aria2DownloadManager {
             ])
         }
         return gid
+    }
+
+    private func removeConflictingTasks(forPath targetPath: String) async {
+        let queries: [(String, [Any])] = [
+            ("aria2.tellActive", [["gid", "files"]]),
+            ("aria2.tellWaiting", [0, 100, ["gid", "files"]]),
+            ("aria2.tellStopped", [0, 100, ["gid", "files"]])
+        ]
+        for (method, params) in queries {
+            guard let list = try? await callRPC(method: method, params: params) as? [[String: Any]] else { continue }
+            for entry in list {
+                guard let gid = entry["gid"] as? String,
+                      let files = entry["files"] as? [[String: Any]] else { continue }
+                let matches = files.contains { ($0["path"] as? String) == targetPath }
+                if matches {
+                    _ = try? await callRPC(method: "aria2.forceRemove", params: [gid])
+                    _ = try? await callRPC(method: "aria2.removeDownloadResult", params: [gid])
+                }
+            }
+        }
     }
 
     func pauseDownload(gid: String) async throws {
