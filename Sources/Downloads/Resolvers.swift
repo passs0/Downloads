@@ -159,8 +159,8 @@ actor LinkResolverEngine {
         onProgress: @MainActor @Sendable (String) -> Void
     ) async throws -> [ResolvedFileItem] {
         let normalizedURLString: String
-        if item.sourceURL.contains("vikingfile.com/f/") {
-            normalizedURLString = item.sourceURL.replacingOccurrences(of: "vikingfile.com/f/", with: "vik1ngfile.site/f/")
+        if item.sourceURL.contains("vik1ngfile.site/f/") {
+            normalizedURLString = item.sourceURL.replacingOccurrences(of: "vik1ngfile.site/f/", with: "vikingfile.com/f/")
         } else {
             normalizedURLString = item.sourceURL
         }
@@ -1360,6 +1360,18 @@ actor LinkResolverEngine {
             }
             sha256Hash = json["sha256"] as? String
             directURL = json["direct"] as? String
+        }
+
+        if directURL == nil || directURL?.isEmpty == true {
+            await onProgress("Bypassing Send.now Cloudflare challenge in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveSendCmPage(pageURL: "https://send.now/\(fileCode)")
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = htmlDecode(wkResult.fileName)
+            }
+            if wkResult.sizeText != "—" && fallbackSize == "—" {
+                fallbackSize = wkResult.sizeText
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {

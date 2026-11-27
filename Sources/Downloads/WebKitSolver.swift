@@ -14,6 +14,8 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
     private var lockQueue: [CheckedContinuation<Void, Never>] = []
     private var isLocked = false
+    private var capturedRedirectURL: String?
+    private var captureRedirectFilter: ((URL) -> Bool)?
 
     override private init() {
         let config = WKWebViewConfiguration()
@@ -356,6 +358,126 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
             NSLocalizedDescriptionKey: "Timed out waiting for \(hostName) challenge to complete."
+        ])
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        if let url = navigationAction.request.url,
+           let filter = captureRedirectFilter,
+           filter(url) {
+            capturedRedirectURL = url.absoluteString
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    /// Loads a Send.now / Send.cm page in WebKit, clears Cloudflare Managed Challenge, submits the download form, and captures the datatransfer.to stream URL.
+    func solveSendCmPage(pageURL: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
+        await acquireLock()
+        defer {
+            captureRedirectFilter = nil
+            capturedRedirectURL = nil
+            releaseLock()
+        }
+
+        currentActivity = "Solving Send.now challenge…"
+        showSolverWindow(title: "Verifying Send.now Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+
+        capturedRedirectURL = nil
+        captureRedirectFilter = { targetURL in
+            let host = (targetURL.host ?? "").lowercased()
+            if host.contains("datatransfer.to") {
+                return true
+            }
+            if !host.isEmpty && !host.contains("send.now") && !host.contains("send.cm") && !host.contains("cloudflare") && !host.contains("google") {
+                return true
+            }
+            return false
+        }
+
+        webView.load(URLRequest(url: url))
+
+        let checkJS = """
+        (function() {
+            var title = document.title || "";
+            var btn = document.querySelector("#downloadbtn, button[type='submit'][name='method_free'], input[type='submit']");
+            var randInput = document.querySelector("input[name='rand']");
+            var qr = document.querySelector("#qr, .modal-title");
+            var nameText = qr ? (qr.innerText || "").trim() : "";
+            var btnText = btn ? (btn.innerText || btn.value || "").trim() : "";
+            var box = Array.from(document.querySelectorAll("div")).find(e => {
+                var r = e.getBoundingClientRect();
+                return r.height > 60 && r.height < 78 && r.top > 80 && r.top < 500;
+            });
+            var br = box ? box.getBoundingClientRect() : null;
+            return JSON.stringify({
+                title: title,
+                hasForm: !!(btn || randInput),
+                nameText: nameText,
+                btnText: btnText,
+                bx: br ? br.left : 0,
+                by: br ? br.top : 0,
+                bh: br ? br.height : 0
+            });
+        })()
+        """
+
+        var formSubmitted = false
+        var extractedName = ""
+        var extractedSize = "—"
+
+        for tick in 1...30 {
+            try await Task.sleep(nanoseconds: 1_000_000_000)
+
+            if let captured = capturedRedirectURL, !captured.isEmpty {
+                let finalName = !extractedName.isEmpty ? extractedName : ResolvedFileItem.inferFilename(from: captured)
+                return (directURL: captured, fileName: finalName, sizeText: extractedSize)
+            }
+
+            guard let info = await evalJSON(checkJS) else { continue }
+            let hasForm = info["hasForm"] as? Bool ?? false
+
+            if hasForm && !formSubmitted {
+                extractedName = (info["nameText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let btnText = (info["btnText"] as? String ?? "")
+                if let r1 = btnText.range(of: "["), let r2 = btnText.range(of: "]", range: r1.upperBound..<btnText.endIndex) {
+                    extractedSize = String(btnText[r1.upperBound..<r2.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+
+                formSubmitted = true
+                let submitJS = """
+                (function() {
+                    var btn = document.querySelector("#downloadbtn");
+                    if (btn) { btn.click(); return "clicked"; }
+                    var form = document.querySelector("form[name='F1']") || document.querySelector("form");
+                    if (form) { form.submit(); return "submitted"; }
+                    return "none";
+                })()
+                """
+                _ = try? await webView.evaluateJavaScript(submitJS)
+                continue
+            }
+
+            if !hasForm,
+               let bh = info["bh"] as? Double, bh > 20,
+               let bx = info["bx"] as? Double, let by = info["by"] as? Double {
+                if tick % 2 == 0 {
+                    sendTrustedClick(domX: bx + 30, domY: by + 34)
+                }
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for Send.now challenge to complete."
         ])
     }
 }

@@ -352,6 +352,81 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    func clearDownloaded() {
+        let toRemove = items.filter { $0.downloadState.isCompleted }
+        guard !toRemove.isEmpty else { return }
+
+        let allDiskFiles = toRemove.flatMap { diskFiles(for: $0) }
+        if allDiskFiles.isEmpty {
+            performClearResolved(toRemove, deleteFiles: false)
+            return
+        }
+
+        let alert = NSAlert()
+        alert.messageText = "Clear \(toRemove.count) Downloaded Item\(toRemove.count == 1 ? "" : "s")?"
+        alert.informativeText = "Do you want to keep the downloaded file(s) on disk or delete them?"
+        alert.alertStyle = .informational
+
+        alert.addButton(withTitle: "Keep Files")
+        let deleteBtn = alert.addButton(withTitle: "Delete Files")
+        deleteBtn.hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel")
+
+        let response = alert.runModal()
+        switch response {
+        case .alertFirstButtonReturn:
+            performClearResolved(toRemove, deleteFiles: false)
+        case .alertSecondButtonReturn:
+            performClearResolved(toRemove, deleteFiles: true)
+        default:
+            break
+        }
+    }
+
+    private func isSameFile(_ a: ResolvedFileItem, _ b: ResolvedFileItem) -> Bool {
+        let nameA = a.fileName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let nameB = b.fileName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !nameA.isEmpty, nameA != "unknown", nameA == nameB else { return false }
+        if let sa = a.sizeBytes, let sb = b.sizeBytes, sa > 0, sb > 0 {
+            return abs(sa - sb) <= 1024
+        }
+        return true
+    }
+
+    private func existingCompletedPath(for candidate: ResolvedFileItem) -> String? {
+        for existing in items where existing.id != candidate.id {
+            if case .completed(let path) = existing.downloadState, isSameFile(existing, candidate) {
+                return path
+            }
+        }
+        let cleanName = candidate.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty, cleanName != "Unknown" else { return nil }
+        let fileURL = downloadDirectory.appendingPathComponent(cleanName)
+        let aria2URL = downloadDirectory.appendingPathComponent(cleanName + ".aria2")
+        if FileManager.default.fileExists(atPath: fileURL.path) && !FileManager.default.fileExists(atPath: aria2URL.path) {
+            return fileURL.path
+        }
+        return nil
+    }
+
+    private func markMatchingMirrorsCompleted(for completedItem: ResolvedFileItem, localPath: String) {
+        var markedCount = 0
+        for idx in items.indices {
+            let other = items[idx]
+            guard other.id != completedItem.id,
+                  !other.downloadState.isCompleted,
+                  !other.downloadState.isActive,
+                  isSameFile(other, completedItem) else {
+                continue
+            }
+            items[idx].downloadState = .completed(localPath: localPath)
+            markedCount += 1
+        }
+        if markedCount > 0 {
+            showToast("Marked \(markedCount) mirror link\(markedCount == 1 ? "" : "s") as downloaded")
+        }
+    }
+
     private func performClearResolved(_ toRemove: [ResolvedFileItem], deleteFiles: Bool) {
         let removeIDs = Set(toRemove.map(\.id))
         let filesToDelete = deleteFiles ? toRemove.flatMap { diskFiles(for: $0) } : []
@@ -663,6 +738,10 @@ final class ResolverViewModel: ObservableObject {
                     case "complete":
                         let path = info.localPath ?? self.downloadDirectory.appendingPathComponent(item.fileName).path
                         item.downloadState = .completed(localPath: path)
+                        let completedSnapshot = item
+                        Task { @MainActor [weak self] in
+                            self?.markMatchingMirrorsCompleted(for: completedSnapshot, localPath: path)
+                        }
                     case "error":
                         let msg = info.errorMessage ?? "aria2c download error"
                         item.downloadState = .failed(gid: gid, error: msg)
@@ -723,11 +802,15 @@ final class ResolverViewModel: ObservableObject {
                     }
                 }
 
-                guard let first = resolvedList.first else {
+                guard var first = resolvedList.first else {
                     updateItem(id: item.id) {
                         $0.status = .failed(error: "No files returned by host.")
                     }
                     return
+                }
+
+                if let existingPath = existingCompletedPath(for: first) {
+                    first.downloadState = .completed(localPath: existingPath)
                 }
 
                 updateItem(id: item.id) {
@@ -735,7 +818,10 @@ final class ResolverViewModel: ObservableObject {
                 }
 
                 if resolvedList.count > 1, let idx = items.firstIndex(where: { $0.id == item.id }) {
-                    for extra in resolvedList.dropFirst().reversed() {
+                    for var extra in resolvedList.dropFirst().reversed() {
+                        if let existingPath = existingCompletedPath(for: extra) {
+                            extra.downloadState = .completed(localPath: existingPath)
+                        }
                         items.insert(extra, at: idx + 1)
                     }
                 }
@@ -862,6 +948,13 @@ struct ContentView: View {
                         .disabled(!vm.items.contains(where: { $0.status.isFailed }))
 
                         Divider()
+
+                        Button {
+                            vm.clearDownloaded()
+                        } label: {
+                            Label("Clear Downloaded…", systemImage: "checkmark.circle")
+                        }
+                        .disabled(!vm.items.contains(where: { $0.downloadState.isCompleted }))
 
                         Button(role: .destructive) {
                             vm.clearResolved()
