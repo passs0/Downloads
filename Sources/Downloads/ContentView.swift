@@ -1423,6 +1423,8 @@ private struct ResolvedFileRowView: View {
     @ObservedObject var vm: ResolverViewModel
     @State private var justCopied = false
 
+    private var isDone: Bool { item.downloadState.isCompleted }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
@@ -1430,18 +1432,24 @@ private struct ResolvedFileRowView: View {
                     .resizable()
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 34, height: 34)
+                    .opacity(isDone ? 0.58 : 1.0)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 7) {
                         Text(item.fileName)
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.system(size: 13, weight: isDone ? .regular : .medium))
+                            .foregroundStyle(isDone ? .secondary : .primary)
                             .lineLimit(1)
                             .truncationMode(.middle)
 
                         HostBadgeView(host: item.host)
+                            .saturation(isDone ? 0.35 : 1.0)
+                            .opacity(isDone ? 0.65 : 1.0)
 
                         if item.status.isResolved {
                             ResumabilityBadgeView(capability: item.resumability)
+                                .saturation(isDone ? 0.35 : 1.0)
+                                .opacity(isDone ? 0.65 : 1.0)
                         }
 
                         if !item.archiveEntries.isEmpty {
@@ -1485,6 +1493,7 @@ private struct ResolvedFileRowView: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
+                        .opacity(isDone ? 0.65 : 1.0)
 
                     case .failed(let error):
                         HStack(spacing: 5) {
@@ -1769,11 +1778,11 @@ private struct ResolvedFileRowView: View {
         case .completed(let path):
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.green.opacity(0.7))
                     .font(.system(size: 11))
                 Text("Downloaded to \(URL(fileURLWithPath: path).lastPathComponent)")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.green)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
                 Spacer()
             }
             .padding(.leading, 46)
