@@ -38,4 +38,6 @@ git clone https://github.com/passs0/Conduit.git && cd Conduit
 cp -R build/Conduit.app /Applications/
 ```
 
+## Credits
+
 Built with [Google Antigravity](https://antigravity.google) — 100% AI-written code and UI, steered and tested by hand.
