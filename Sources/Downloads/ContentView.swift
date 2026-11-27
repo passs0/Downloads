@@ -37,6 +37,7 @@ final class ResolverViewModel: ObservableObject {
 
     private var pollTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var resolutionTasks: [UUID: Task<Void, Never>] = [:]
     private var isRestoringLibrary = false
     private var terminateObserver: NSObjectProtocol?
 
@@ -369,12 +370,15 @@ final class ResolverViewModel: ObservableObject {
             $0.status = .resolving(step: "Refreshing session & direct link…")
         }
 
-        Task {
+        resolutionTasks[item.id]?.cancel()
+        resolutionTasks[item.id] = Task {
+            defer { resolutionTasks.removeValue(forKey: item.id) }
             if let gidToClear, autoResume || previousDownloadState.isPaused == false {
                 await Aria2DownloadManager.shared.cancelDownload(gid: gidToClear)
             }
 
             do {
+                try Task.checkCancellation()
                 let resolvedList = try await LinkResolverEngine.shared.resolve(
                     item: item,
                     password: password
@@ -383,6 +387,8 @@ final class ResolverViewModel: ObservableObject {
                         $0.status = .resolving(step: stepText)
                     }
                 }
+
+                guard !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return }
 
                 let matched = resolvedList.first(where: { $0.fileName == item.fileName }) ?? resolvedList.first
                 guard let fresh = matched else {
@@ -417,6 +423,7 @@ final class ResolverViewModel: ObservableObject {
                     showToast("Refreshed link for \(fresh.fileName)")
                 }
             } catch {
+                guard !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return }
                 updateItem(id: item.id) {
                     $0.status = .failed(error: error.localizedDescription)
                 }
@@ -486,6 +493,10 @@ final class ResolverViewModel: ObservableObject {
 
     private func performRemoveItems(_ targets: [ResolvedFileItem], deleteFiles: Bool) {
         let removeIDs = Set(targets.map(\.id))
+        for id in removeIDs {
+            resolutionTasks[id]?.cancel()
+            resolutionTasks.removeValue(forKey: id)
+        }
         let filesToDelete = deleteFiles ? targets.flatMap { diskFiles(for: $0) } : []
         let gids = targets.compactMap { $0.downloadState.gid }
 
@@ -672,6 +683,10 @@ final class ResolverViewModel: ObservableObject {
 
     private func performClearResolved(_ toRemove: [ResolvedFileItem], deleteFiles: Bool) {
         let removeIDs = Set(toRemove.map(\.id))
+        for id in removeIDs {
+            resolutionTasks[id]?.cancel()
+            resolutionTasks.removeValue(forKey: id)
+        }
         let filesToDelete = deleteFiles ? toRemove.flatMap { diskFiles(for: $0) } : []
         let gids = toRemove.compactMap { $0.downloadState.gid }
 
@@ -1035,7 +1050,9 @@ final class ResolverViewModel: ObservableObject {
     }
 
     private func resolveSingleItem(_ item: ResolvedFileItem, password: String?) {
-        Task {
+        resolutionTasks[item.id]?.cancel()
+        resolutionTasks[item.id] = Task {
+            defer { resolutionTasks.removeValue(forKey: item.id) }
             do {
                 let resolvedList = try await LinkResolverEngine.shared.resolve(
                     item: item,
@@ -1045,6 +1062,8 @@ final class ResolverViewModel: ObservableObject {
                         $0.status = .resolving(step: stepText)
                     }
                 }
+
+                guard !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return }
 
                 guard var first = resolvedList.first else {
                     updateItem(id: item.id) {
@@ -1070,6 +1089,7 @@ final class ResolverViewModel: ObservableObject {
                     }
                 }
             } catch {
+                guard !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return }
                 updateItem(id: item.id) {
                     $0.status = .failed(error: error.localizedDescription)
                 }

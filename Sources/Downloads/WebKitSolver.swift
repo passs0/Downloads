@@ -139,6 +139,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
     func solveVikingTurnstile(pageURL: String, sitekey: String = "0x4AAAAAAAgbsMNBuk2d3Qp6", action: String? = nil) async throws -> String {
         await acquireLock()
         defer { releaseLock() }
+        try Task.checkCancellation()
 
         currentActivity = "Verifying Turnstile Challenge…"
         showSolverWindow(title: "Verifying Turnstile Challenge…")
@@ -221,6 +222,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
     func solveFileDitchPage(pageURL: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
         await acquireLock()
         defer { releaseLock() }
+        try Task.checkCancellation()
 
         currentActivity = "Solving FileDitch Turnstile & Proof-of-Work…"
         showSolverWindow(title: "Verifying FileDitch Challenge…")
@@ -288,6 +290,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
     func solveQiwiOrMegaDBPage(pageURL: String, hostName: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
         await acquireLock()
         defer { releaseLock() }
+        try Task.checkCancellation()
 
         currentActivity = "Solving \(hostName) challenge…"
         showSolverWindow(title: "Verifying \(hostName) Challenge…")
@@ -384,6 +387,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
             capturedRedirectURL = nil
             releaseLock()
         }
+        try Task.checkCancellation()
 
         currentActivity = "Solving Send.now challenge…"
         showSolverWindow(title: "Verifying Send.now Challenge…")
@@ -409,6 +413,10 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         let checkJS = """
         (function() {
             var title = document.title || "";
+            var bodyText = (document.body ? document.body.innerText : "") || "";
+            var lowerBody = bodyText.toLowerCase();
+            var limitReached = lowerBody.includes("reached your download limit") || lowerBody.includes("allowance in the last 24");
+            var notFound = lowerBody.includes("file not found") || lowerBody.includes("file was removed");
             var btn = document.querySelector("#downloadbtn, button[type='submit'][name='method_free'], input[type='submit']");
             var randInput = document.querySelector("input[name='rand']");
             var qr = document.querySelector("h6#qr.modal-title, #qr");
@@ -429,6 +437,8 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
             var br = box ? box.getBoundingClientRect() : null;
             return JSON.stringify({
                 title: title,
+                limitReached: limitReached,
+                notFound: notFound,
                 hasForm: !!(btn || randInput),
                 nameText: nameText,
                 btnText: btnText,
@@ -452,6 +462,16 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
             }
 
             guard let info = await evalJSON(checkJS) else { continue }
+            if info["limitReached"] as? Bool == true {
+                throw NSError(domain: "Send.cm", code: 429, userInfo: [
+                    NSLocalizedDescriptionKey: "Send.now 24h free download limit reached (10 GB/day)."
+                ])
+            }
+            if info["notFound"] as? Bool == true {
+                throw NSError(domain: "Send.cm", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: "Send.now file not found or removed."
+                ])
+            }
             let hasForm = info["hasForm"] as? Bool ?? false
 
             if hasForm && !formSubmitted {
