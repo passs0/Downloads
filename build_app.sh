@@ -10,7 +10,7 @@ mkdir -p "$APP_DIR/Contents/MacOS"
 mkdir -p "$APP_DIR/Contents/Resources"
 
 ARCH=$(uname -m)
-swiftc -O \
+swiftc -Osize \
     -Xlinker -dead_strip \
     -target "${ARCH}-apple-macos14.0" \
     Sources/Downloads/*.swift \
@@ -46,9 +46,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.2.1</string>
     <key>CFBundleVersion</key>
-    <string>6</string>
+    <string>1.2.1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>

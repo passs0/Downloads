@@ -1970,47 +1970,6 @@ private struct ResolvedFileRowView: View {
     }
 }
 
-// MARK: - Badges
-
-private struct HostBadgeView: View {
-    let host: SupportedHost
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Image(systemName: host.symbolName)
-                .font(.caption2)
-            Text(host.rawValue)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(host.accentColor)
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2)
-        .background(host.accentColor.opacity(0.12), in: Capsule())
-    }
-}
-
-private struct ResumabilityBadgeView: View {
-    let capability: ResumabilityCapability
-
-    var body: some View {
-        HStack(spacing: 3.5) {
-            Image(systemName: capability.symbolName)
-                .font(.caption2)
-            Text(capability.badgeTitle)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-        }
-        .fixedSize(horizontal: true, vertical: false)
-        .foregroundStyle(capability.badgeColor)
-        .padding(.horizontal, 6.5)
-        .padding(.vertical, 2)
-        .background(capability.badgeColor.opacity(0.12), in: Capsule())
-        .help(capability.detailedDescription)
-    }
-}
-
 // MARK: - Right Inspector View
 
 private struct FileDetailInspectorView: View {

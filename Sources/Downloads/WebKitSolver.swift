@@ -65,14 +65,6 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         solverWindow.orderOut(nil)
     }
 
-    func toggleSolverWindow() {
-        if solverWindow.isVisible {
-            solverWindow.orderOut(nil)
-        } else {
-            solverWindow.orderBack(nil)
-        }
-    }
-
     private func acquireLock() async {
         if !isLocked {
             isLocked = true

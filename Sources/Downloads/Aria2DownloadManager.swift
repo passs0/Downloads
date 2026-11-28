@@ -200,14 +200,6 @@ actor Aria2DownloadManager {
 
     private nonisolated(unsafe) static var activeDaemonPID: Int32 = 0
 
-    func shutdownDaemon() {
-        if let proc = daemonProcess, proc.isRunning {
-            proc.terminate()
-        }
-        daemonProcess = nil
-        Self.activeDaemonPID = 0
-    }
-
     nonisolated func shutdownDaemonSync() {
         let pid = Self.activeDaemonPID
         if pid > 0 {
