@@ -2295,8 +2295,16 @@ actor LinkResolverEngine {
         }
     }
 
+    private var regexCache: [String: NSRegularExpression] = [:]
+
     private func firstMatch(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+        let regex: NSRegularExpression
+        if let cached = regexCache[pattern] {
+            regex = cached
+        } else if let compiled = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            regexCache[pattern] = compiled
+            regex = compiled
+        } else {
             return nil
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
