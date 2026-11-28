@@ -420,8 +420,10 @@ actor LinkResolverEngine {
         password: String?
     ) async throws -> [ResolvedFileItem] {
         let pythonPath = Self.resolvePython3Path()
-        let scriptDir = "/Users/pascal/.gemini/antigravity/scratch/gofile-direct-link"
-        guard FileManager.default.fileExists(atPath: pythonPath) else {
+        let scriptDir = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/antigravity/scratch/gofile-direct-link").path
+        guard FileManager.default.fileExists(atPath: pythonPath),
+              FileManager.default.fileExists(atPath: scriptDir) else {
             throw NSError(domain: "Gofile", code: 500, userInfo: [
                 NSLocalizedDescriptionKey: "Could not reach api.gofile.io directly."
             ])
