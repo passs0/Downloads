@@ -5,7 +5,7 @@
 <h1 align="center">Downloads</h1>
 
 <p align="center">
-  A native macOS direct-link resolver and multi-threaded download manager for 22 file hosts, powered by <code>aria2c</code>.
+  A native macOS direct-link resolver and multi-threaded download manager for 25 file hosts, powered by <code>aria2c</code>.
 </p>
 
 <p align="center">
@@ -21,13 +21,13 @@
 
 ## What it does
 
-- **Resolves 22 file hosts:** 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Pixeldrain, Qiwi, Rootz, Send.cm/Send.now, VikingFile, and Workupload.
+- **Resolves 25 file hosts:** 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm/Send.now, VikingFile, and Workupload.
 - **Multi-threaded `aria2c` downloads:** Built-in JSON-RPC `aria2c` manager with pause, resume, speed/ETA, and automatic `Cookie`/`Referer` forwarding.
 - **Resumability check:** Probes `Accept-Ranges: bytes` before downloading and exports ready-to-run `curl` / `aria2c` commands when needed.
 
 ## Install
 
-Download **`Downloads-1.2.3.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
+Download **`Downloads-1.3.0.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`) and `curl_cffi` (`pip install curl_cffi`).
 

@@ -26,6 +26,9 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case dropbox = "Dropbox"
     case github = "GitHub"
     case huggingface = "Hugging Face"
+    case filesyard = "FilesYard"
+    case filekeeper = "FileKeeper"
+    case mocha = "Mocha"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -54,6 +57,9 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .dropbox: return "shippingbox.fill"
         case .github: return "chevron.left.forwardslash.chevron.right"
         case .huggingface: return "cpu.fill"
+        case .filesyard: return "tray.2.fill"
+        case .filekeeper: return "lock.doc.fill"
+        case .mocha: return "cup.and.saucer.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -82,6 +88,9 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .dropbox: return .blue
         case .github: return .primary
         case .huggingface: return .yellow
+        case .filesyard: return .green
+        case .filekeeper: return .blue
+        case .mocha: return .brown
         case .unknown: return .secondary
         }
     }
@@ -110,6 +119,9 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .dropbox: return 8
         case .github: return 8
         case .huggingface: return 16
+        case .filesyard: return 8
+        case .filekeeper: return 4
+        case .mocha: return 8
         case .unknown: return 4
         }
     }
@@ -138,6 +150,9 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .dropbox: return "Direct dl.dropboxusercontent.com Link"
         case .github: return "Direct GitHub Release / Raw CDN"
         case .huggingface: return "Direct 16× Segmented HF CDN Link"
+        case .filesyard: return "Signed dl.filesyard.com CDN Link"
+        case .filekeeper: return "Direct FileKeeper XFS Link"
+        case .mocha: return "Signed Mocha Turnstile Ticket Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -188,6 +203,12 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
             return .github
         } else if lower.contains("huggingface.co/") || lower.contains("hf.co/") {
             return .huggingface
+        } else if lower.contains("filesyard.com/") {
+            return .filesyard
+        } else if lower.contains("filekeeper.net/") {
+            return .filekeeper
+        } else if lower.contains("mocha.my/") {
+            return .mocha
         }
         return .unknown
     }

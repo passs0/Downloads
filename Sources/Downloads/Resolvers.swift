@@ -70,9 +70,15 @@ actor LinkResolverEngine {
             return try await resolveGitHub(item: item, onProgress: onProgress)
         case .huggingface:
             return try await resolveHuggingFace(item: item, onProgress: onProgress)
+        case .filesyard:
+            return try await resolveFilesYard(item: item, onProgress: onProgress)
+        case .filekeeper:
+            return try await resolveFileKeeper(item: item, onProgress: onProgress)
+        case .mocha:
+            return try await resolveMocha(item: item, password: password, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
             ])
         }
     }
@@ -2178,6 +2184,334 @@ actor LinkResolverEngine {
             : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
         resolved.status = .resolved
         return resolved
+    }
+
+    // MARK: - FilesYard Resolver
+
+    private func resolveFilesYard(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let pageURL = URL(string: cleanURL) else { throw URLError(.badURL) }
+
+        await onProgress("Loading FilesYard page…")
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieAcceptPolicy = .always
+        cfg.httpShouldSetCookies = true
+        cfg.httpCookieStorage = HTTPCookieStorage()
+        let session = URLSession(configuration: cfg)
+
+        var getReq = URLRequest(url: pageURL)
+        getReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        getReq.timeoutInterval = 15
+
+        let (htmlData, _) = try await session.data(for: getReq)
+        let html = String(data: htmlData, encoding: .utf8) ?? ""
+
+        guard let fileID = firstMatch(pattern: #"data-file-id="([^"]+)""#, in: html), !fileID.isEmpty else {
+            throw NSError(domain: "FilesYard", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Could not locate file metadata on FilesYard page (file may be deleted)."
+            ])
+        }
+        let statID = firstMatch(pattern: #"data-stat-id="([^"]+)""#, in: html) ?? ""
+        let fileLink = firstMatch(pattern: #"data-file-link="([^"]+)""#, in: html) ?? pageURL.lastPathComponent
+        let fileName = firstMatch(pattern: #"data-file-name="([^"]+)""#, in: html).map { htmlDecode($0) } ?? item.fileName
+        let csrfToken = firstMatch(pattern: #"name="csrf-token"\s+content="([^"]+)""#, in: html)
+        let captchaRequired = firstMatch(pattern: #"window\.captchaRequired\s*=\s*(true|false)"#, in: html) == "true"
+        let sitekey = firstMatch(pattern: #"data-sitekey="([^"]+)""#, in: html)
+        let countdown = Int(firstMatch(pattern: #"window\.countdownSeconds\s*=\s*(\d+)"#, in: html) ?? "5") ?? 5
+
+        var turnstileToken: String?
+        if captchaRequired, let sk = sitekey, !sk.isEmpty {
+            await onProgress("Solving FilesYard Turnstile challenge…")
+            turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(pageURL: cleanURL, sitekey: sk)
+        }
+
+        if countdown > 0 {
+            await onProgress("Waiting \(countdown)s FilesYard countdown…")
+            try await Task.sleep(nanoseconds: UInt64(countdown) * 1_000_000_000 + 600_000_000)
+        }
+
+        await onProgress("Requesting signed FilesYard download URL…")
+        guard let apiURL = URL(string: "https://filesyard.com/downloading") else { throw URLError(.badURL) }
+        var body: [String: Any] = [
+            "u_id": fileID,
+            "s_id": statID,
+            "file_link": fileLink,
+            "ab": 0
+        ]
+        if let tok = turnstileToken {
+            body["cf-turnstile-response"] = tok
+        }
+
+        var postReq = URLRequest(url: apiURL)
+        postReq.httpMethod = "POST"
+        postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        postReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        postReq.setValue(cleanURL, forHTTPHeaderField: "Referer")
+        postReq.setValue("https://filesyard.com", forHTTPHeaderField: "Origin")
+        if let csrf = csrfToken, !csrf.isEmpty {
+            postReq.setValue(csrf, forHTTPHeaderField: "X-CSRF-TOKEN")
+        }
+        postReq.httpBody = try JSONSerialization.data(withJSONObject: body)
+        postReq.timeoutInterval = 15
+
+        let (respData, _) = try await session.data(for: postReq)
+        guard let json = try? JSONSerialization.jsonObject(with: respData) as? [String: Any],
+              let directURL = json["download_url"] as? String, !directURL.isEmpty else {
+            let errMsg = (try? JSONSerialization.jsonObject(with: respData) as? [String: Any])?["message"] as? String
+                ?? "FilesYard did not return a signed download URL."
+            throw NSError(domain: "FilesYard", code: 500, userInfo: [NSLocalizedDescriptionKey: errMsg])
+        }
+
+        await onProgress("Probing FilesYard CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: directURL, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? item.sizeText
+        resolved.directURL = directURL
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - Mocha Resolver
+
+    private func resolveMocha(
+        item: ResolvedFileItem,
+        password: String?,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let parsed = URL(string: cleanURL) else { throw URLError(.badURL) }
+        let parts = parsed.pathComponents.filter { $0 != "/" }
+        let shareToken: String
+        if let sIdx = parts.firstIndex(of: "share"), sIdx + 1 < parts.count {
+            shareToken = parts[sIdx + 1]
+        } else {
+            shareToken = parts.last ?? ""
+        }
+        guard !shareToken.isEmpty else {
+            throw NSError(domain: "Mocha", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid Mocha share URL. Expected https://mocha.my/share/<token>"
+            ])
+        }
+
+        await onProgress("Fetching Mocha share metadata…")
+        guard let metaURL = URL(string: "https://mocha.my/api/shares/\(shareToken)") else { throw URLError(.badURL) }
+        var metaReq = URLRequest(url: metaURL)
+        metaReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        let (metaData, _) = try await performRequest(metaReq)
+        guard let metaJSON = try? JSONSerialization.jsonObject(with: metaData) as? [String: Any] else {
+            throw NSError(domain: "Mocha", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Failed to parse Mocha metadata response."
+            ])
+        }
+        if let err = metaJSON["error"] as? String {
+            throw NSError(domain: "Mocha", code: 404, userInfo: [NSLocalizedDescriptionKey: "Mocha: \(err)"])
+        }
+        let shareObj = (metaJSON["share"] as? [String: Any]) ?? (metaJSON["publicShare"] as? [String: Any]) ?? [:]
+        let fileName = (shareObj["originalName"] as? String) ?? item.fileName
+        let fileSize = (shareObj["fileSize"] as? NSNumber)?.int64Value
+        let passwordProtected = shareObj["passwordProtected"] as? Bool ?? false
+
+        var accessToken: String?
+        if passwordProtected {
+            guard let pwd = password, !pwd.isEmpty else {
+                throw NSError(domain: "Mocha", code: 401, userInfo: [
+                    NSLocalizedDescriptionKey: "This Mocha share is password-protected. Enter the password above and retry."
+                ])
+            }
+            guard let pwURL = URL(string: "https://mocha.my/api/shares/\(shareToken)/verify-password") else { throw URLError(.badURL) }
+            var pwReq = URLRequest(url: pwURL)
+            pwReq.httpMethod = "POST"
+            pwReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            pwReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            pwReq.httpBody = try JSONSerialization.data(withJSONObject: ["password": pwd])
+            let (pwData, _) = try await performRequest(pwReq)
+            if let pwJSON = try? JSONSerialization.jsonObject(with: pwData) as? [String: Any],
+               let tok = pwJSON["accessToken"] as? String {
+                accessToken = tok
+            } else {
+                throw NSError(domain: "Mocha", code: 403, userInfo: [
+                    NSLocalizedDescriptionKey: "Incorrect Mocha share password."
+                ])
+            }
+        }
+
+        await onProgress("Verifying Mocha Turnstile challenge…")
+        let sharePageURL = "https://mocha.my/share/\(shareToken)"
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: sharePageURL,
+            sitekey: "0x4AAAAAADvCUptk-JVN3aZp"
+        )
+
+        await onProgress("Exchanging Mocha verification ticket…")
+        guard let verifyURL = URL(string: "https://mocha.my/api/turnstile/verify") else { throw URLError(.badURL) }
+        var verifyReq = URLRequest(url: verifyURL)
+        verifyReq.httpMethod = "POST"
+        verifyReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        verifyReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        verifyReq.setValue(sharePageURL, forHTTPHeaderField: "Referer")
+        verifyReq.setValue("https://mocha.my", forHTTPHeaderField: "Origin")
+        verifyReq.httpBody = try JSONSerialization.data(withJSONObject: [
+            "token": turnstileToken,
+            "shareToken": shareToken
+        ])
+
+        let (verifyData, _) = try await performRequest(verifyReq)
+        guard let verifyJSON = try? JSONSerialization.jsonObject(with: verifyData) as? [String: Any],
+              verifyJSON["success"] as? Bool == true,
+              let ticket = verifyJSON["ticket"] as? String, !ticket.isEmpty else {
+            throw NSError(domain: "Mocha", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "Mocha Turnstile verification failed."
+            ])
+        }
+
+        var dlStr = "https://mocha.my/api/shares/\(shareToken)/download?format=json&ticket=\(ticket.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ticket)"
+        if let at = accessToken {
+            dlStr += "&accessToken=\(at.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? at)"
+        }
+        guard let dlAPI = URL(string: dlStr) else { throw URLError(.badURL) }
+        var dlReq = URLRequest(url: dlAPI)
+        dlReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        dlReq.setValue(sharePageURL, forHTTPHeaderField: "Referer")
+
+        let (dlData, _) = try await performRequest(dlReq)
+        guard let dlJSON = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+              let directURL = dlJSON["url"] as? String, !directURL.isEmpty else {
+            let errMsg = (try? JSONSerialization.jsonObject(with: dlData) as? [String: Any])?["error"] as? String
+                ?? "Mocha did not return a direct download URL."
+            throw NSError(domain: "Mocha", code: 500, userInfo: [NSLocalizedDescriptionKey: errMsg])
+        }
+
+        await onProgress("Probing Mocha CDN for byte-range & size…")
+        let probe = await probeDirectURLHeaders(urlString: directURL, referer: sharePageURL)
+        let finalBytes = probe.contentLength ?? fileSize
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = finalBytes
+        resolved.sizeText = finalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+        resolved.directURL = directURL
+        resolved.refererURL = sharePageURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 8)
+            : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
+    // MARK: - FileKeeper Resolver
+
+    private func resolveFileKeeper(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let pageURL = URL(string: cleanURL) else { throw URLError(.badURL) }
+        let parts = pageURL.pathComponents.filter { $0 != "/" }
+        guard let first = parts.first, !first.isEmpty, first.lowercased() != "download" else {
+            throw NSError(domain: "FileKeeper", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid FileKeeper URL — please paste a specific file link (e.g. https://filekeeper.net/<file_id>)."
+            ])
+        }
+
+        await onProgress("Loading FileKeeper page…")
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpCookieAcceptPolicy = .always
+        cfg.httpShouldSetCookies = true
+        cfg.httpCookieStorage = HTTPCookieStorage()
+        let session = URLSession(configuration: cfg)
+
+        var req1 = URLRequest(url: pageURL)
+        req1.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        req1.timeoutInterval = 15
+
+        let (data1, _) = try await session.data(for: req1)
+        var html = String(data: data1, encoding: .utf8) ?? ""
+
+        // Step 1: XFS download1 -> download2
+        if let op = firstMatch(pattern: #"name=["']op["']\s+value=["']([^"']+)["']"#, in: html), op == "download1" {
+            let idVal = firstMatch(pattern: #"name=["']id["']\s+value=["']([^"']+)["']"#, in: html) ?? first
+            let fnameVal = firstMatch(pattern: #"name=["']fname["']\s+value=["']([^"']+)["']"#, in: html) ?? ""
+            let usrLogin = firstMatch(pattern: #"name=["']usr_login["']\s+value=["']([^"']*)["']"#, in: html) ?? ""
+
+            var form = URLComponents()
+            form.queryItems = [
+                URLQueryItem(name: "op", value: "download1"),
+                URLQueryItem(name: "usr_login", value: usrLogin),
+                URLQueryItem(name: "id", value: idVal),
+                URLQueryItem(name: "fname", value: fnameVal),
+                URLQueryItem(name: "referer", value: ""),
+                URLQueryItem(name: "method_free", value: "Free Download")
+            ]
+
+            await onProgress("Submitting FileKeeper free download form…")
+            var post1 = URLRequest(url: pageURL)
+            post1.httpMethod = "POST"
+            post1.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            post1.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            post1.setValue(cleanURL, forHTTPHeaderField: "Referer")
+            post1.httpBody = form.percentEncodedQuery?.data(using: .utf8)
+            let (data2, _) = try await session.data(for: post1)
+            html = String(data: data2, encoding: .utf8) ?? html
+        }
+
+        // Step 2: Check for countdown & submit download2
+        var directURL: String?
+        if let randVal = firstMatch(pattern: #"name=["']rand["']\s+value=["']([^"']+)["']"#, in: html), !randVal.isEmpty {
+            let idVal = firstMatch(pattern: #"name=["']id["']\s+value=["']([^"']+)["']"#, in: html) ?? first
+            if let cdStr = firstMatch(pattern: #"(?:countdown|seconds)[^0-9]{0,20}(\d{1,2})"#, in: html),
+               let secs = Int(cdStr), secs > 0, secs <= 30 {
+                await onProgress("Waiting \(secs)s FileKeeper countdown…")
+                try await Task.sleep(nanoseconds: UInt64(secs) * 1_000_000_000 + 500_000_000)
+            }
+
+            var form2 = URLComponents()
+            form2.queryItems = [
+                URLQueryItem(name: "op", value: "download2"),
+                URLQueryItem(name: "id", value: idVal),
+                URLQueryItem(name: "rand", value: randVal),
+                URLQueryItem(name: "referer", value: cleanURL),
+                URLQueryItem(name: "method_free", value: "Free Download"),
+                URLQueryItem(name: "method_premium", value: "")
+            ]
+
+            await onProgress("Extracting FileKeeper direct stream link…")
+            var post2 = URLRequest(url: pageURL)
+            post2.httpMethod = "POST"
+            post2.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+            post2.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            post2.setValue(cleanURL, forHTTPHeaderField: "Referer")
+            post2.httpBody = form2.percentEncodedQuery?.data(using: .utf8)
+
+            let (data3, resp3) = try await session.data(for: post2)
+            if let http3 = resp3 as? HTTPURLResponse,
+               let loc = http3.value(forHTTPHeaderField: "Location"), loc.hasPrefix("http") {
+                directURL = loc
+            } else {
+                let html3 = String(data: data3, encoding: .utf8) ?? ""
+                directURL = firstMatch(pattern: #"href=["'](https?://[^"']+/d/[^"']+)["']"#, in: html3)
+                    ?? firstMatch(pattern: #"href=["'](https?://[^"']*filekeeper[^"']*\.(?:zip|rar|7z|mkv|mp4|iso|bin|exe|dmg|pdf)[^"']*)["']"#, in: html3)
+            }
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "FileKeeper", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Could not extract direct download link from FileKeeper."
+            ])
+        }
+
+        await onProgress("Probing FileKeeper CDN for byte-range & size…")
+        return [await buildProbedItem(item: item, directURL: finalDirect, referer: cleanURL, maxThreads: 4)]
     }
 
     private static func resolvePython3Path() -> String {
