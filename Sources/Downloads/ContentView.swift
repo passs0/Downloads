@@ -1494,18 +1494,38 @@ private struct MainListAreaView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             let rows = vm.groupedRows
+            let flatRows: [FlatListRow] = rows.flatMap { group in
+                var result: [FlatListRow] = [.file(group)]
+                if vm.isGroupExpanded(group.groupKey) && group.mirrors.count > 1 {
+                    for mirror in group.mirrors {
+                        result.append(.mirror(mirror: mirror, group: group))
+                    }
+                }
+                return result
+            }
             List(selection: $vm.selectedItemIDs) {
-                ForEach(rows) { group in
-                    ResolvedFileRowView(
-                        item: group.primary,
-                        mirrors: group.mirrors,
-                        groupKey: group.groupKey,
-                        vm: vm
-                    )
-                    .id("\(group.primary.id)-\(group.primary.downloadState.layoutPhase)-\(vm.isGroupExpanded(group.groupKey))")
-                    .tag(group.primary.id)
-                    .contextMenu {
-                        rowContextMenu(for: group.primary, mirrors: group.mirrors)
+                ForEach(flatRows) { entry in
+                    switch entry {
+                    case .file(let group):
+                        ResolvedFileRowView(
+                            item: group.primary,
+                            mirrors: group.mirrors,
+                            groupKey: group.groupKey,
+                            vm: vm
+                        )
+                        .id("\(group.primary.id)-\(group.primary.downloadState.layoutPhase)-\(vm.isGroupExpanded(group.groupKey))")
+                        .tag(group.primary.id)
+                        .contextMenu {
+                            rowContextMenu(for: group.primary, mirrors: group.mirrors)
+                        }
+                    case .mirror(let mirror, let group):
+                        MirrorSubRowView(
+                            mirror: mirror,
+                            primaryItem: group.primary,
+                            vm: vm
+                        )
+                        .padding(.leading, 36)
+                        .selectionDisabled(true)
                     }
                 }
             }
@@ -1754,20 +1774,6 @@ private struct ResolvedFileRowView: View {
             }
 
             downloadProgressSection
-
-            if isExpanded && mirrors.count > 1 {
-                VStack(spacing: 4) {
-                    ForEach(mirrors) { mirror in
-                        MirrorSubRowView(
-                            mirror: mirror,
-                            primaryItem: item,
-                            vm: vm
-                        )
-                    }
-                }
-                .padding(.leading, 43)
-                .padding(.top, 4)
-            }
         }
         .padding(.vertical, 5)
     }
@@ -1781,11 +1787,10 @@ private struct ResolvedFileRowView: View {
                     Button {
                         vm.startDownload(for: item)
                     } label: {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 17))
-                            .foregroundStyle(.blue)
+                        Label("Download", systemImage: "arrow.down.circle.fill")
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
                     .help("Download (\(item.effectiveThreads)× threads)")
 
                 case .starting:
@@ -2058,19 +2063,17 @@ private struct MirrorSubRowView: View {
                     vm.selectMirror(mirror, replacing: primaryItem)
                     vm.startDownload(for: mirror)
                 } label: {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.blue)
+                    Label("Download", systemImage: "arrow.down.circle.fill")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .help("Download from \(mirror.host.rawValue) (\(mirror.effectiveThreads)×)")
             } else if mirror.status.isFailed {
                 Button("Retry") {
                     vm.retryItem(mirror)
                 }
-                .buttonStyle(.borderless)
-                .font(.system(size: 11))
-                .foregroundStyle(.blue)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
         .contentShape(Rectangle())
@@ -2079,12 +2082,21 @@ private struct MirrorSubRowView: View {
                 vm.selectMirror(mirror, replacing: primaryItem)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(
-            (isSelectedMirror ? Color.blue.opacity(0.08) : Color.secondary.opacity(0.06)),
-            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-        )
+        .padding(.vertical, 2)
+    }
+}
+
+private enum FlatListRow: Identifiable {
+    case file(GroupedFileRow)
+    case mirror(mirror: ResolvedFileItem, group: GroupedFileRow)
+
+    var id: String {
+        switch self {
+        case .file(let group):
+            return "file-\(group.groupKey)"
+        case .mirror(let mirror, let group):
+            return "mirror-\(group.groupKey)-\(mirror.id.uuidString)"
+        }
     }
 }
 
