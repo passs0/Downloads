@@ -1252,6 +1252,9 @@ struct ContentView: View {
         .onDrop(of: [.fileURL, .url, .plainText], isTargeted: nil) { providers in
             vm.handleDrop(providers: providers)
         }
+        .sheet(isPresented: $solver.isPresentingSheet) {
+            SolverSheetView(solver: solver)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .openDLCPanel)) { _ in
             vm.openDLCFilePanel()
         }

@@ -8,61 +8,41 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
     static let shared = WebKitSolver()
 
     let webView: WKWebView
-    private var solverWindow: NSPanel!
     @Published var currentActivity: String = "Idle"
     @Published var isBusy: Bool = false
+    @Published var isPresentingSheet: Bool = false
+    @Published var sheetTitle: String = "Security Verification"
 
     private var lockQueue: [CheckedContinuation<Void, Never>] = []
     private var isLocked = false
+    private var userCancelledChallenge = false
     private var capturedRedirectURL: String?
     private var captureRedirectFilter: ((URL) -> Bool)?
 
     override private init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let rect = NSRect(x: 0, y: 0, width: 520, height: 340)
+        let rect = NSRect(x: 0, y: 0, width: 520, height: 360)
         let wv = WKWebView(frame: rect, configuration: config)
         wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15"
         self.webView = wv
         super.init()
         self.webView.navigationDelegate = self
-        setupSolverPanel(rect: rect)
-    }
-
-    private func setupSolverPanel(rect: NSRect) {
-        let panel = NSPanel(
-            contentRect: rect,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.alphaValue = 0.01
-        panel.ignoresMouseEvents = true
-        panel.hasShadow = false
-        panel.collectionBehavior = [.canJoinAllSpaces, .ignoresCycle]
-        panel.isReleasedWhenClosed = false
-        panel.contentView = webView
-        if let screen = NSScreen.main {
-            let vf = screen.visibleFrame
-            let origin = NSPoint(x: vf.maxX - rect.width - 28, y: vf.minY + 28)
-            panel.setFrameOrigin(origin)
-        }
-        self.solverWindow = panel
     }
 
     private func showSolverWindow(title: String) {
-        solverWindow.title = title
-        if webView.superview !== solverWindow.contentView {
-            solverWindow.contentView = webView
-        }
-        // Keep the solver window silent and behind other windows so WebKit stays active without popping up.
-        solverWindow.orderBack(nil)
+        userCancelledChallenge = false
+        sheetTitle = title
+        isPresentingSheet = true
     }
 
     private func hideSolverWindow() {
-        solverWindow.orderOut(nil)
+        isPresentingSheet = false
+    }
+
+    func cancelChallenge() {
+        userCancelledChallenge = true
+        isPresentingSheet = false
     }
 
     private func acquireLock() async {
@@ -90,10 +70,10 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func sendTrustedClick(domX: Double, domY: Double) {
         let bounds = webView.bounds
-        let height = bounds.height > 0 ? bounds.height : 340
-        let winY = height - CGFloat(domY)
-        let pt = NSPoint(x: CGFloat(domX), y: winY)
-        let winNum = solverWindow.windowNumber
+        let height = bounds.height > 0 ? bounds.height : 360
+        let localPt = NSPoint(x: CGFloat(domX), y: height - CGFloat(domY))
+        let pt = webView.convert(localPt, to: nil)
+        let winNum = webView.window?.windowNumber ?? 0
         let now = ProcessInfo.processInfo.systemUptime
 
         if let move = NSEvent.mouseEvent(
@@ -197,6 +177,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         for tick in 1...24 {
             try await Task.sleep(nanoseconds: 1_200_000_000)
+            if userCancelledChallenge { throw CancellationError() }
             guard let info = await evalJSON(checkJS) else { continue }
             if let token = info["token"] as? String, !token.isEmpty {
                 return token
@@ -252,6 +233,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         for tick in 1...28 {
             try await Task.sleep(nanoseconds: 1_300_000_000)
+            if userCancelledChallenge { throw CancellationError() }
             guard let info = await evalJSON(checkJS) else { continue }
             let title = info["title"] as? String ?? ""
             let dl = info["dl"] as? String ?? ""
@@ -321,6 +303,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         for tick in 1...25 {
             try await Task.sleep(nanoseconds: 1_200_000_000)
+            if userCancelledChallenge { throw CancellationError() }
             guard let info = await evalJSON(checkJS) else { continue }
             let title = (info["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let nameText = (info["nameText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -451,6 +434,7 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         for tick in 1...30 {
             try await Task.sleep(nanoseconds: 1_000_000_000)
+            if userCancelledChallenge { throw CancellationError() }
 
             if let captured = capturedRedirectURL, !captured.isEmpty {
                 let finalName = !extractedName.isEmpty ? extractedName : ResolvedFileItem.inferFilename(from: captured)
@@ -503,5 +487,64 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
             NSLocalizedDescriptionKey: "Timed out waiting for Send.now challenge to complete."
         ])
+    }
+}
+
+struct SolverWebViewRepresentable: NSViewRepresentable {
+    let webView: WKWebView
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 360))
+        webView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(webView)
+        NSLayoutConstraint.activate([
+            webView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            webView.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            webView.topAnchor.constraint(equalTo: container.topAnchor),
+            webView.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
+        return container
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        if webView.superview !== nsView {
+            webView.translatesAutoresizingMaskIntoConstraints = false
+            nsView.addSubview(webView)
+            NSLayoutConstraint.activate([
+                webView.leadingAnchor.constraint(equalTo: nsView.leadingAnchor),
+                webView.trailingAnchor.constraint(equalTo: nsView.trailingAnchor),
+                webView.topAnchor.constraint(equalTo: nsView.topAnchor),
+                webView.bottomAnchor.constraint(equalTo: nsView.bottomAnchor)
+            ])
+        }
+    }
+}
+
+struct SolverSheetView: View {
+    @ObservedObject var solver: WebKitSolver
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(solver.sheetTitle)
+                    .font(.headline)
+                    .lineLimit(1)
+                Spacer()
+                Button("Cancel") {
+                    solver.cancelChallenge()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+
+            Divider()
+
+            SolverWebViewRepresentable(webView: solver.webView)
+                .frame(width: 520, height: 360)
+        }
+        .frame(width: 520)
     }
 }
