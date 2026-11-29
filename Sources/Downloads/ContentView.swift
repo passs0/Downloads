@@ -30,6 +30,7 @@ final class ResolverViewModel: ObservableObject {
     @Published var showPasswordField: Bool = false
     @Published var showInspector: Bool = true
     @Published var statusBannerText: String?
+    @Published var detectedClipboardURLs: [String] = []
     @Published var downloadDirectory: URL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads") {
         didSet {
@@ -38,10 +39,14 @@ final class ResolverViewModel: ObservableObject {
     }
 
     private var pollTask: Task<Void, Never>?
+    private var clipboardTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
     private var resolutionTasks: [UUID: Task<Void, Never>] = [:]
     private var isRestoringLibrary = false
     private var terminateObserver: NSObjectProtocol?
+    private var lastPasteboardChangeCount: Int = NSPasteboard.general.changeCount
+    private var dismissedClipboardText: String?
+    private var clipboardRawText: String = ""
 
     private static var libraryFileURL: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -58,6 +63,7 @@ final class ResolverViewModel: ObservableObject {
         }
         loadLibrary()
         startProgressPollingLoop()
+        startClipboardWatcher()
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification,
             object: nil,
@@ -71,6 +77,7 @@ final class ResolverViewModel: ObservableObject {
 
     deinit {
         pollTask?.cancel()
+        clipboardTask?.cancel()
         saveTask?.cancel()
         if let obs = terminateObserver {
             NotificationCenter.default.removeObserver(obs)
@@ -348,8 +355,83 @@ final class ResolverViewModel: ObservableObject {
         let hasHTTP = str.contains("http://") || str.contains("https://")
         if hasHTTP {
             addAndResolveURLs(from: str, password: passwordInput.isEmpty ? nil : passwordInput)
+            dismissedClipboardText = str.trimmingCharacters(in: .whitespacesAndNewlines)
+            detectedClipboardURLs = []
         } else {
             urlInput = str
+        }
+    }
+
+    func acceptDetectedClipboardURLs() {
+        guard !detectedClipboardURLs.isEmpty else { return }
+        let joined = detectedClipboardURLs.joined(separator: "\n")
+        dismissedClipboardText = clipboardRawText
+        withAnimation(.easeInOut(duration: 0.2)) {
+            detectedClipboardURLs = []
+        }
+        addAndResolveURLs(from: joined, password: passwordInput.isEmpty ? nil : passwordInput)
+    }
+
+    func dismissDetectedClipboardURLs() {
+        dismissedClipboardText = clipboardRawText
+        withAnimation(.easeInOut(duration: 0.2)) {
+            detectedClipboardURLs = []
+        }
+    }
+
+    private func startClipboardWatcher() {
+        clipboardTask?.cancel()
+        clipboardTask = Task { [weak self] in
+            // Check once immediately on launch, then poll changeCount every 1s.
+            self?.checkClipboardForLinks(force: true)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { break }
+                self?.checkClipboardForLinks(force: false)
+            }
+        }
+    }
+
+    private func checkClipboardForLinks(force: Bool) {
+        let currentCount = NSPasteboard.general.changeCount
+        guard force || currentCount != lastPasteboardChangeCount else { return }
+        lastPasteboardChangeCount = currentCount
+
+        guard let raw = NSPasteboard.general.string(forType: .string)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            if !detectedClipboardURLs.isEmpty {
+                detectedClipboardURLs = []
+            }
+            return
+        }
+
+        if raw == dismissedClipboardText {
+            return
+        }
+
+        let existing = Set(items.map(\.sourceURL))
+        var seen = Set<String>()
+        let supported = raw
+            .components(separatedBy: .newlines)
+            .flatMap { $0.components(separatedBy: .whitespaces) }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter {
+                ($0.hasPrefix("http://") || $0.hasPrefix("https://"))
+                && SupportedHost.detect(from: $0) != .unknown
+                && !existing.contains($0)
+                && seen.insert($0).inserted
+            }
+
+        if supported.isEmpty {
+            if !detectedClipboardURLs.isEmpty {
+                detectedClipboardURLs = []
+            }
+        } else {
+            clipboardRawText = raw
+            withAnimation(.easeInOut(duration: 0.2)) {
+                detectedClipboardURLs = supported
+            }
         }
     }
 
@@ -1039,6 +1121,7 @@ final class ResolverViewModel: ObservableObject {
         guard !links.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(links.joined(separator: "\n"), forType: .string)
+        lastPasteboardChangeCount = NSPasteboard.general.changeCount
         showToast("Copied \(links.count) direct link\(links.count == 1 ? "" : "s") to clipboard")
     }
 
@@ -1046,6 +1129,7 @@ final class ResolverViewModel: ObservableObject {
         guard !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
+        lastPasteboardChangeCount = NSPasteboard.general.changeCount
         showToast(label)
     }
 
@@ -1440,6 +1524,39 @@ private struct AddLinkBarView: View {
                         .frame(maxWidth: 360)
                     Spacer()
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+
+            if !vm.detectedClipboardURLs.isEmpty {
+                let hosts = Array(Set(vm.detectedClipboardURLs.map { SupportedHost.detect(from: $0).rawValue })).sorted()
+                let count = vm.detectedClipboardURLs.count
+                HStack(spacing: 8) {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.accentColor)
+                    Text("Clipboard: \(count) \(count == 1 ? "link" : "links") (\(hosts.joined(separator: ", ")))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Add & Resolve") {
+                        vm.acceptDetectedClipboardURLs()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    Button {
+                        vm.dismissDetectedClipboardURLs()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Dismiss clipboard suggestion")
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
