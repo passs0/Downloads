@@ -392,6 +392,8 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    private static let linkDetector: NSDataDetector? = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
     private func checkClipboardForLinks(force: Bool) {
         let currentCount = NSPasteboard.general.changeCount
         guard force || currentCount != lastPasteboardChangeCount else { return }
@@ -400,9 +402,6 @@ final class ResolverViewModel: ObservableObject {
         guard let raw = NSPasteboard.general.string(forType: .string)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !raw.isEmpty else {
-            if !detectedClipboardURLs.isEmpty {
-                detectedClipboardURLs = []
-            }
             return
         }
 
@@ -410,27 +409,27 @@ final class ResolverViewModel: ObservableObject {
             return
         }
 
-        let existing = Set(items.map(\.sourceURL))
+        let existing = Set(items.map(\.sourceURL)).union(detectedClipboardURLs)
         var seen = Set<String>()
-        let supported = raw
-            .components(separatedBy: .newlines)
-            .flatMap { $0.components(separatedBy: .whitespaces) }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter {
-                ($0.hasPrefix("http://") || $0.hasPrefix("https://"))
-                && SupportedHost.detect(from: $0) != .unknown
-                && !existing.contains($0)
-                && seen.insert($0).inserted
-            }
+        var extracted: [String] = []
 
-        if supported.isEmpty {
-            if !detectedClipboardURLs.isEmpty {
-                detectedClipboardURLs = []
+        if let detector = Self.linkDetector {
+            let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+            for match in detector.matches(in: raw, options: [], range: range) {
+                if let url = match.url?.absoluteString,
+                   (url.hasPrefix("http://") || url.hasPrefix("https://")),
+                   SupportedHost.detect(from: url) != .unknown,
+                   !existing.contains(url),
+                   seen.insert(url).inserted {
+                    extracted.append(url)
+                }
             }
-        } else {
+        }
+
+        if !extracted.isEmpty {
             clipboardRawText = raw
             withAnimation(.easeInOut(duration: 0.2)) {
-                detectedClipboardURLs = supported
+                detectedClipboardURLs.append(contentsOf: extracted)
             }
         }
     }
@@ -1539,7 +1538,7 @@ private struct AddLinkBarView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Button("Add & Resolve") {
+                    Button(count == 1 ? "Add & Resolve" : "Add \(count) & Resolve") {
                         vm.acceptDetectedClipboardURLs()
                     }
                     .buttonStyle(.borderedProminent)
