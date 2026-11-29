@@ -1,3 +1,4 @@
+import CommonCrypto
 import CryptoKit
 import Foundation
 
@@ -76,9 +77,11 @@ actor LinkResolverEngine {
             return try await resolveFileKeeper(item: item, onProgress: onProgress)
         case .mocha:
             return try await resolveMocha(item: item, password: password, onProgress: onProgress)
+        case .mega:
+            return try await resolveMega(item: item, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MEGA, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
             ])
         }
     }
@@ -953,14 +956,6 @@ actor LinkResolverEngine {
         onProgress: @MainActor @Sendable (String) -> Void
     ) async throws -> [ResolvedFileItem] {
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
-        await onProgress("Solving DataNodes Turnstile challenge…")
-
-        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
-            pageURL: "https://datanodes.to/download",
-            sitekey: "0x4AAAAAAD8U9nktqncPIkBM"
-        )
-
-        await onProgress("Completing DataNodes 5s countdown & token exchange…")
         let pathParts = URL(string: cleanURL)?.pathComponents.filter { $0 != "/" } ?? []
         let fileCode = pathParts.first ?? ""
         guard !fileCode.isEmpty else {
@@ -969,6 +964,7 @@ actor LinkResolverEngine {
             ])
         }
 
+        await onProgress("Requesting DataNodes download session…")
         let dnConfig = URLSessionConfiguration.ephemeral
         dnConfig.httpCookieAcceptPolicy = .always
         dnConfig.httpShouldSetCookies = true
@@ -1012,6 +1008,7 @@ actor LinkResolverEngine {
             ("method_free", "Free Download >>")
         ])
         let (data1, _) = try await dnSession.data(for: req1)
+        let req1Time = Date()
         let html1 = String(data: data1, encoding: .utf8) ?? ""
 
         let randVal = firstMatch(pattern: #"rand="([^"]+)""#, in: html1) ?? ""
@@ -1020,12 +1017,24 @@ actor LinkResolverEngine {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? item.sizeText
         let fileName = fname.isEmpty ? item.fileName : fname
 
-        try await Task.sleep(nanoseconds: 5_200_000_000)
+        await onProgress("Solving DataNodes Turnstile challenge…")
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: "https://datanodes.to/download",
+            sitekey: "0x4AAAAAAD8U9nktqncPIkBM"
+        )
 
+        let remaining = 5.3 - Date().timeIntervalSince(req1Time)
+        if remaining > 0 {
+            await onProgress("Waiting \(Int(ceil(remaining)))s for DataNodes countdown…")
+            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+
+        await onProgress("Exchanging DataNodes token for direct URL…")
         var req2 = URLRequest(url: pageURL)
         req2.httpMethod = "POST"
         req2.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
         req2.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req2.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         req2.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
         req2.setValue("https://datanodes.to", forHTTPHeaderField: "Origin")
         req2.setValue("1", forHTTPHeaderField: "X-Dn-Dl")
@@ -1043,14 +1052,19 @@ actor LinkResolverEngine {
         let (data2, _) = try await dnSession.data(for: req2)
 
         var directURL: String?
-        if let json = try? JSONSerialization.jsonObject(with: data2) as? [String: Any],
-           let rawURL = json["url"] as? String, !rawURL.isEmpty {
-            directURL = rawURL.removingPercentEncoding ?? rawURL
+        var apiError: String?
+        if let json = try? JSONSerialization.jsonObject(with: data2) as? [String: Any] {
+            if let rawURL = json["url"] as? String, !rawURL.isEmpty {
+                directURL = rawURL.removingPercentEncoding ?? rawURL
+            }
+            if let err = json["error"] as? String, !err.isEmpty {
+                apiError = err
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
             throw NSError(domain: "DataNodes", code: 500, userInfo: [
-                NSLocalizedDescriptionKey: "DataNodes did not return a direct download URL."
+                NSLocalizedDescriptionKey: apiError ?? "DataNodes did not return a direct download URL."
             ])
         }
 
@@ -2619,6 +2633,299 @@ actor LinkResolverEngine {
         return nil
     }
 
+    // MARK: - MEGA Resolver
+
+    private func resolveMega(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        guard let parsed = Self.parseMegaURL(item.sourceURL) else {
+            throw NSError(domain: "MEGA", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid MEGA URL. Expected https://mega.nz/file/<id>#<key> or /folder/<id>#<key>."
+            ])
+        }
+
+        if parsed.isFolder {
+            return try await resolveMegaFolder(
+                folderID: parsed.id,
+                folderKeyB64: parsed.key,
+                targetFileID: parsed.subFileID,
+                sourceItem: item,
+                onProgress: onProgress
+            )
+        } else {
+            return [try await resolveMegaFile(
+                fileID: parsed.id,
+                fileKeyB64: parsed.key,
+                folderID: nil,
+                sourceItem: item,
+                onProgress: onProgress
+            )]
+        }
+    }
+
+    private struct ParsedMegaURL {
+        let isFolder: Bool
+        let id: String
+        let key: String
+        let subFileID: String?
+    }
+
+    private static func parseMegaURL(_ raw: String) -> ParsedMegaURL? {
+        // Modern format: https://mega.nz/file/<id>#<key> or /folder/<id>#<key>[/file/<subId>]
+        // Legacy format: https://mega.nz/#!<id>!<key> or /#F!<id>!<key>
+        guard let url = URL(string: raw) else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        let frag = url.fragment ?? ""
+
+        if parts.count >= 2 && (parts[0] == "file" || parts[0] == "folder") && !frag.isEmpty {
+            let isFolder = (parts[0] == "folder")
+            let id = parts[1]
+            let fragParts = frag.components(separatedBy: "/file/")
+            let key = fragParts[0]
+            let subFile = fragParts.count > 1 ? fragParts[1] : nil
+            guard !id.isEmpty && !key.isEmpty else { return nil }
+            return ParsedMegaURL(isFolder: isFolder, id: id, key: key, subFileID: subFile)
+        }
+
+        if frag.hasPrefix("!") || frag.hasPrefix("F!") {
+            let comps = frag.components(separatedBy: "!")
+            if frag.hasPrefix("F!"), comps.count >= 3 {
+                return ParsedMegaURL(isFolder: true, id: comps[1], key: comps[2], subFileID: comps.count > 3 ? comps[3] : nil)
+            } else if comps.count >= 3 {
+                return ParsedMegaURL(isFolder: false, id: comps[1], key: comps[2], subFileID: nil)
+            }
+        }
+        return nil
+    }
+
+    private func resolveMegaFile(
+        fileID: String,
+        fileKeyB64: String,
+        folderID: String?,
+        sourceItem: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> ResolvedFileItem {
+        await onProgress("Querying MEGA API for file metadata & CDN node…")
+        let keyData = Self.megaBase64Decode(fileKeyB64)
+        guard keyData.count >= 32 else {
+            throw NSError(domain: "MEGA", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid MEGA decryption key."
+            ])
+        }
+        var aesKey = Data(count: 16)
+        for i in 0..<16 {
+            aesKey[i] = keyData[i] ^ keyData[i + 16]
+        }
+
+        var apiURLStr = "https://g.api.mega.co.nz/cs?id=0"
+        if let fid = folderID { apiURLStr += "&n=\(fid)" }
+        let payload: [[String: Any]] = folderID != nil
+            ? [["a": "g", "g": 1, "n": fileID]]
+            : [["a": "g", "g": 1, "p": fileID]]
+
+        var req = URLRequest(url: URL(string: apiURLStr)!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        let (data, _) = try await performRequest(req)
+
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [Any], let first = arr.first else {
+            throw NSError(domain: "MEGA", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected response from MEGA API."
+            ])
+        }
+        if let errCode = first as? Int {
+            throw NSError(domain: "MEGA", code: errCode, userInfo: [
+                NSLocalizedDescriptionKey: Self.megaErrorMessage(errCode)
+            ])
+        }
+        guard let dict = first as? [String: Any],
+              let directURL = dict["g"] as? String, !directURL.isEmpty else {
+            throw NSError(domain: "MEGA", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "MEGA did not return a download URL (quota or removed file)."
+            ])
+        }
+
+        let sizeBytes = (dict["s"] as? NSNumber)?.int64Value
+        let atB64 = dict["at"] as? String ?? ""
+        let fileName = Self.megaDecryptAttributes(atB64, key: aesKey) ?? sourceItem.fileName
+        let sizeText = sizeBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+
+        var resolved = sourceItem
+        resolved.fileName = fileName
+        resolved.sizeBytes = sizeBytes
+        resolved.sizeText = sizeText
+        resolved.directURL = directURL
+        resolved.megaKey = fileKeyB64
+        resolved.resumability = .resumable(maxThreads: 1)
+        resolved.status = .resolved
+        return resolved
+    }
+
+    private func resolveMegaFolder(
+        folderID: String,
+        folderKeyB64: String,
+        targetFileID: String?,
+        sourceItem: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        await onProgress("Fetching MEGA folder contents…")
+        let folderKey = Self.megaBase64Decode(folderKeyB64)
+        guard folderKey.count >= 16 else {
+            throw NSError(domain: "MEGA", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid MEGA folder decryption key."
+            ])
+        }
+        let masterKey = Data(folderKey.prefix(16))
+
+        var req = URLRequest(url: URL(string: "https://g.api.mega.co.nz/cs?id=0&n=\(folderID)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [["a": "f", "c": 1, "r": 1]])
+        let (data, _) = try await performRequest(req)
+
+        guard let arr = try? JSONSerialization.jsonObject(with: data) as? [Any], let first = arr.first else {
+            throw NSError(domain: "MEGA", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected response from MEGA folder API."
+            ])
+        }
+        if let errCode = first as? Int {
+            throw NSError(domain: "MEGA", code: errCode, userInfo: [
+                NSLocalizedDescriptionKey: Self.megaErrorMessage(errCode)
+            ])
+        }
+        guard let dict = first as? [String: Any],
+              let nodes = dict["f"] as? [[String: Any]] else {
+            throw NSError(domain: "MEGA", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No files found in MEGA folder."
+            ])
+        }
+
+        let fileNodes = nodes.filter { ($0["t"] as? Int) == 0 }
+        let filteredNodes: [[String: Any]] = if let tid = targetFileID, !tid.isEmpty {
+            fileNodes.filter { ($0["h"] as? String) == tid }
+        } else {
+            fileNodes
+        }
+
+        var results: [ResolvedFileItem] = []
+        for (idx, node) in filteredNodes.enumerated() {
+            guard let nodeHandle = node["h"] as? String,
+                  let kField = node["k"] as? String,
+                  let encKeyB64 = kField.components(separatedBy: ":").last else { continue }
+            let encKeyData = Self.megaBase64Decode(encKeyB64)
+            guard let decNodeKey = Self.megaDecryptAESECB(encKeyData, key: masterKey), decNodeKey.count >= 32 else {
+                continue
+            }
+            let nodeKeyB64 = Self.megaBase64Encode(decNodeKey)
+            let isFirst = (idx == 0)
+            let baseItem = isFirst ? sourceItem : ResolvedFileItem(sourceURL: "https://mega.nz/folder/\(folderID)#\(folderKeyB64)/file/\(nodeHandle)", host: .mega)
+            await onProgress("Resolving MEGA file \(idx + 1) of \(filteredNodes.count)…")
+            if let resolved = try? await resolveMegaFile(
+                fileID: nodeHandle,
+                fileKeyB64: nodeKeyB64,
+                folderID: folderID,
+                sourceItem: baseItem,
+                onProgress: onProgress
+            ) {
+                results.append(resolved)
+            }
+        }
+
+        guard !results.isEmpty else {
+            throw NSError(domain: "MEGA", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "No downloadable files found in MEGA folder."
+            ])
+        }
+        return results
+    }
+
+    private static func megaBase64Decode(_ input: String) -> Data {
+        var b64 = input
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .replacingOccurrences(of: ",", with: "")
+        while b64.count % 4 != 0 { b64.append("=") }
+        return Data(base64Encoded: b64) ?? Data()
+    }
+
+    private static func megaBase64Encode(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    private static func megaDecryptAESECB(_ data: Data, key: Data) -> Data? {
+        guard data.count % 16 == 0, key.count == 16 else { return nil }
+        var out = Data(count: data.count)
+        var outLen = 0
+        let status = out.withUnsafeMutableBytes { outBuf in
+            data.withUnsafeBytes { inBuf in
+                key.withUnsafeBytes { keyBuf in
+                    CCCrypt(
+                        CCOperation(kCCDecrypt),
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(kCCOptionECBMode),
+                        keyBuf.baseAddress, kCCKeySizeAES128,
+                        nil,
+                        inBuf.baseAddress, data.count,
+                        outBuf.baseAddress, data.count,
+                        &outLen
+                    )
+                }
+            }
+        }
+        return status == kCCSuccess ? out.prefix(outLen) : nil
+    }
+
+    private static func megaDecryptAttributes(_ atB64: String, key: Data) -> String? {
+        let enc = megaBase64Decode(atB64)
+        guard !enc.isEmpty, enc.count % 16 == 0, key.count == 16 else { return nil }
+        var out = Data(count: enc.count)
+        var outLen = 0
+        let status = out.withUnsafeMutableBytes { outBuf in
+            enc.withUnsafeBytes { inBuf in
+                key.withUnsafeBytes { keyBuf in
+                    CCCrypt(
+                        CCOperation(kCCDecrypt),
+                        CCAlgorithm(kCCAlgorithmAES),
+                        CCOptions(0),
+                        keyBuf.baseAddress, kCCKeySizeAES128,
+                        nil,
+                        inBuf.baseAddress, enc.count,
+                        outBuf.baseAddress, enc.count,
+                        &outLen
+                    )
+                }
+            }
+        }
+        guard status == kCCSuccess,
+              let rawStr = String(data: out.prefix(outLen), encoding: .utf8) else { return nil }
+        let trimmed = rawStr.trimmingCharacters(in: CharacterSet(charactersIn: "\0"))
+        guard trimmed.hasPrefix("MEGA") else { return nil }
+        let jsonStr = String(trimmed.dropFirst(4))
+        guard let jsonData = jsonStr.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+              let name = obj["n"] as? String, !name.isEmpty else {
+            return nil
+        }
+        return name
+    }
+
+    private static func megaErrorMessage(_ code: Int) -> String {
+        switch code {
+        case -2: return "MEGA invalid argument."
+        case -9: return "MEGA file or folder no longer exists."
+        case -11: return "MEGA access denied."
+        case -16: return "MEGA link blocked or removed."
+        case -17: return "MEGA transfer quota exceeded."
+        case -18: return "MEGA file temporarily unavailable."
+        default: return "MEGA API error (\(code))."
+        }
+    }
+
     // MARK: - Networking & Parsing Helpers
 
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -2651,13 +2958,27 @@ actor LinkResolverEngine {
     }
 
     private func htmlDecode(_ string: String) -> String {
-        string
+        var result = string
             .replacingOccurrences(of: "&amp;", with: "&")
             .replacingOccurrences(of: "&quot;", with: "\"")
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let regex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#) {
+            let matches = regex.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
+            for m in matches.reversed() {
+                guard let fullRange = Range(m.range, in: result),
+                      let codeRange = Range(m.range(at: 1), in: result) else { continue }
+                let codeStr = String(result[codeRange])
+                let scalarVal: UInt32? = codeStr.hasPrefix("x")
+                    ? UInt32(codeStr.dropFirst(), radix: 16)
+                    : UInt32(codeStr, radix: 10)
+                if let val = scalarVal, let scalar = UnicodeScalar(val) {
+                    result.replaceSubrange(fullRange, with: String(scalar))
+                }
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - JDownloader .dlc Container Decryption

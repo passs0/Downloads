@@ -29,6 +29,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case filesyard = "FilesYard"
     case filekeeper = "FileKeeper"
     case mocha = "Mocha"
+    case mega = "MEGA"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -60,6 +61,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filesyard: return "tray.2.fill"
         case .filekeeper: return "lock.doc.fill"
         case .mocha: return "cup.and.saucer.fill"
+        case .mega: return "m.circle.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -91,6 +93,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filesyard: return .green
         case .filekeeper: return .blue
         case .mocha: return .brown
+        case .mega: return .red
         case .unknown: return .secondary
         }
     }
@@ -122,6 +125,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filesyard: return 8
         case .filekeeper: return 4
         case .mocha: return 8
+        case .mega: return 1
         case .unknown: return 4
         }
     }
@@ -153,13 +157,16 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filesyard: return "Signed dl.filesyard.com CDN Link"
         case .filekeeper: return "Direct FileKeeper XFS Link"
         case .mocha: return "Signed Mocha Turnstile Ticket Link"
+        case .mega: return "AES-128-CTR Encrypted Stream (Decrypted Natively)"
         case .unknown: return "Unsupported Host"
         }
     }
 
     static func detect(from urlString: String) -> SupportedHost {
         let lower = urlString.lowercased()
-        if lower.contains("gofile.io/") {
+        if lower.contains("mega.nz/") || lower.contains("mega.co.nz/") {
+            return .mega
+        } else if lower.contains("gofile.io/") {
             return .gofile
         } else if lower.contains("vikingfile.com/") || lower.contains("vik1ngfile.site/") || lower.contains("vik1ngf1le.online/") || lower.contains("vik1ngf1le.site/") {
             return .vikingfile
@@ -401,6 +408,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
     var cookieToken: String?
     var md5Hash: String?
     var refererURL: String?
+    var megaKey: String?
     var resumability: ResumabilityCapability
     var archiveEntries: [ArchiveEntry]
     var status: ResolutionStatus
@@ -419,6 +427,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         cookieToken: String? = nil,
         md5Hash: String? = nil,
         refererURL: String? = nil,
+        megaKey: String? = nil,
         resumability: ResumabilityCapability = .unknown,
         archiveEntries: [ArchiveEntry] = [],
         status: ResolutionStatus = .queued,
@@ -436,6 +445,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         self.cookieToken = cookieToken
         self.md5Hash = md5Hash
         self.refererURL = refererURL
+        self.megaKey = megaKey
         self.resumability = resumability
         self.archiveEntries = archiveEntries
         self.status = status
