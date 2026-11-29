@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct GroupedFileRow: Identifiable {
+    let groupKey: String
     let primary: ResolvedFileItem
     let mirrors: [ResolvedFileItem]
 
@@ -22,6 +23,7 @@ final class ResolverViewModel: ObservableObject {
     @Published var selectedFilter: SidebarFilter = .all
     @Published var selectedItemIDs: Set<UUID> = []
     @Published var preferredMirrorIDs: [String: UUID] = [:]
+    @Published var expandedGroupKeys: Set<String> = []
     @Published var urlInput: String = ""
     @Published var passwordInput: String = ""
     @Published var searchText: String = ""
@@ -216,7 +218,7 @@ final class ResolverViewModel: ObservableObject {
     var groupedRows: [GroupedFileRow] {
         let base = filteredItems
         if case .host = selectedFilter {
-            return base.map { GroupedFileRow(primary: $0, mirrors: [$0]) }
+            return base.map { GroupedFileRow(groupKey: $0.id.uuidString, primary: $0, mirrors: [$0]) }
         }
 
         var order: [String] = []
@@ -243,7 +245,19 @@ final class ResolverViewModel: ObservableObject {
             } else {
                 primary = group[0]
             }
-            return GroupedFileRow(primary: primary, mirrors: group)
+            return GroupedFileRow(groupKey: key, primary: primary, mirrors: group)
+        }
+    }
+
+    func isGroupExpanded(_ key: String) -> Bool {
+        expandedGroupKeys.contains(key)
+    }
+
+    func toggleGroupExpanded(_ key: String) {
+        if expandedGroupKeys.contains(key) {
+            expandedGroupKeys.remove(key)
+        } else {
+            expandedGroupKeys.insert(key)
         }
     }
 
@@ -1482,12 +1496,17 @@ private struct MainListAreaView: View {
             let rows = vm.groupedRows
             List(selection: $vm.selectedItemIDs) {
                 ForEach(rows) { group in
-                    ResolvedFileRowView(item: group.primary, mirrors: group.mirrors, vm: vm)
-                        .id("\(group.primary.id)-\(group.primary.downloadState.layoutPhase)")
-                        .tag(group.primary.id)
-                        .contextMenu {
-                            rowContextMenu(for: group.primary, mirrors: group.mirrors)
-                        }
+                    ResolvedFileRowView(
+                        item: group.primary,
+                        mirrors: group.mirrors,
+                        groupKey: group.groupKey,
+                        vm: vm
+                    )
+                    .id("\(group.primary.id)-\(group.primary.downloadState.layoutPhase)-\(vm.isGroupExpanded(group.groupKey))")
+                    .tag(group.primary.id)
+                    .contextMenu {
+                        rowContextMenu(for: group.primary, mirrors: group.mirrors)
+                    }
                 }
             }
             .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -1618,9 +1637,11 @@ private struct MainListAreaView: View {
 private struct ResolvedFileRowView: View {
     let item: ResolvedFileItem
     let mirrors: [ResolvedFileItem]
+    let groupKey: String
     @ObservedObject var vm: ResolverViewModel
 
     private var isDone: Bool { item.downloadState.isCompleted }
+    private var isExpanded: Bool { vm.isGroupExpanded(groupKey) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -1681,32 +1702,28 @@ private struct ResolvedFileRowView: View {
                                 Text("•")
                                     .foregroundStyle(.quaternary)
 
+                                Text(item.host.rawValue)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(.secondary)
+
                                 if mirrors.count > 1 {
-                                    Menu {
-                                        ForEach(mirrors) { m in
-                                            Button {
-                                                vm.selectMirror(m, replacing: item)
-                                            } label: {
-                                                if m.id == item.id {
-                                                    Label("\(m.host.rawValue) (Active)", systemImage: "checkmark")
-                                                } else if m.status.isFailed {
-                                                    Text("\(m.host.rawValue) (Failed)")
-                                                } else {
-                                                    Text(m.host.rawValue)
-                                                }
-                                            }
-                                        }
+                                    Text("•")
+                                        .foregroundStyle(.quaternary)
+
+                                    Button {
+                                        vm.toggleGroupExpanded(groupKey)
                                     } label: {
-                                        Text("\(item.host.rawValue) (+\(mirrors.count - 1) mirror\(mirrors.count - 1 == 1 ? "" : "s"))")
-                                            .font(.system(size: 11.5))
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .menuStyle(.borderlessButton)
-                                    .fixedSize()
-                                } else {
-                                    Text(item.host.rawValue)
+                                        HStack(spacing: 3) {
+                                            Text("\(mirrors.count) mirrors")
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 9, weight: .semibold))
+                                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                                        }
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .help(isExpanded ? "Collapse mirrors" : "Expand to compare all \(mirrors.count) mirrors")
                                 }
 
                                 if !item.archiveEntries.isEmpty {
@@ -1737,6 +1754,20 @@ private struct ResolvedFileRowView: View {
             }
 
             downloadProgressSection
+
+            if isExpanded && mirrors.count > 1 {
+                VStack(spacing: 4) {
+                    ForEach(mirrors) { mirror in
+                        MirrorSubRowView(
+                            mirror: mirror,
+                            primaryItem: item,
+                            vm: vm
+                        )
+                    }
+                }
+                .padding(.leading, 43)
+                .padding(.top, 4)
+            }
         }
         .padding(.vertical, 5)
     }
@@ -1970,6 +2001,89 @@ private struct ResolvedFileRowView: View {
         } else {
             return String(format: "%dh %02dm", seconds / 3600, (seconds % 3600) / 60)
         }
+    }
+}
+
+private struct MirrorSubRowView: View {
+    let mirror: ResolvedFileItem
+    let primaryItem: ResolvedFileItem
+    @ObservedObject var vm: ResolverViewModel
+
+    private var isSelectedMirror: Bool { mirror.id == primaryItem.id }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: mirror.host.symbolName)
+                .font(.system(size: 11))
+                .foregroundStyle(mirror.host.accentColor)
+                .frame(width: 14)
+
+            Text(mirror.host.rawValue)
+                .font(.system(size: 12, weight: isSelectedMirror ? .semibold : .regular))
+                .foregroundStyle(isSelectedMirror ? .primary : .secondary)
+
+            if mirror.status.isResolved {
+                Text(mirror.resumability.badgeTitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(mirror.resumability.badgeColor)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(mirror.resumability.badgeColor.opacity(0.12), in: Capsule())
+                    .help(mirror.resumability.detailedDescription)
+            } else if case .resolving = mirror.status {
+                HStack(spacing: 4) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Resolving…")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                }
+            } else if case .failed = mirror.status {
+                Text("Failed")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(Color.red.opacity(0.12), in: Capsule())
+            }
+
+            Spacer()
+
+            if mirror.status.isResolved {
+                if !isSelectedMirror {
+                    Button("Use") {
+                        vm.selectMirror(mirror, replacing: primaryItem)
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .help("Set \(mirror.host.rawValue) as active mirror")
+                }
+
+                if !mirror.downloadState.isActive && !mirror.downloadState.isCompleted {
+                    Button {
+                        vm.selectMirror(mirror, replacing: primaryItem)
+                        vm.startDownload(for: mirror)
+                    } label: {
+                        Image(systemName: "arrow.down.circle.fill")
+                            .font(.system(size: 14))
+                            .foregroundStyle(.blue)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Download from \(mirror.host.rawValue) (\(mirror.effectiveThreads)×)")
+                }
+            } else if mirror.status.isFailed {
+                Button("Retry") {
+                    vm.retryItem(mirror)
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 11))
+                .foregroundStyle(.blue)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
