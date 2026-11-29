@@ -4,6 +4,14 @@ import SwiftUI
 extension Notification.Name {
     static let openDLCFiles = Notification.Name("DownloadsOpenDLCFiles")
     static let openDLCPanel = Notification.Name("DownloadsOpenDLCPanel")
+    static let pasteAndResolve = Notification.Name("DownloadsPasteAndResolve")
+    static let removeSelected = Notification.Name("DownloadsRemoveSelected")
+    static let focusLinkField = Notification.Name("DownloadsFocusLinkField")
+    static let downloadSelected = Notification.Name("DownloadsDownloadSelected")
+    static let togglePauseSelected = Notification.Name("DownloadsTogglePauseSelected")
+    static let refreshSelected = Notification.Name("DownloadsRefreshSelected")
+    static let copyDirectLinks = Notification.Name("DownloadsCopyDirectLinks")
+    static let toggleInspector = Notification.Name("DownloadsToggleInspector")
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -53,6 +61,58 @@ struct DownloadsApp: App {
                     NotificationCenter.default.post(name: .openDLCPanel, object: nil)
                 }
                 .keyboardShortcut("o", modifiers: [.command])
+            }
+
+            CommandGroup(after: .pasteboard) {
+                Button("Paste & Resolve Links") {
+                    NotificationCenter.default.post(name: .pasteAndResolve, object: nil)
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+
+                Divider()
+
+                Button("Remove Selected") {
+                    NotificationCenter.default.post(name: .removeSelected, object: nil)
+                }
+                .keyboardShortcut(.delete, modifiers: [.command])
+            }
+
+            CommandMenu("Links") {
+                Button("Focus Link Field") {
+                    NotificationCenter.default.post(name: .focusLinkField, object: nil)
+                }
+                .keyboardShortcut("l", modifiers: [.command])
+
+                Divider()
+
+                Button("Download Selected") {
+                    NotificationCenter.default.post(name: .downloadSelected, object: nil)
+                }
+                .keyboardShortcut("d", modifiers: [.command])
+
+                Button("Pause / Resume Selected") {
+                    NotificationCenter.default.post(name: .togglePauseSelected, object: nil)
+                }
+                .keyboardShortcut(".", modifiers: [.command])
+
+                Button("Refresh Selected Link") {
+                    NotificationCenter.default.post(name: .refreshSelected, object: nil)
+                }
+                .keyboardShortcut("r", modifiers: [.command])
+
+                Divider()
+
+                Button("Copy Direct Link(s)") {
+                    NotificationCenter.default.post(name: .copyDirectLinks, object: nil)
+                }
+                .keyboardShortcut("c", modifiers: [.command, .shift])
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button("Toggle Inspector") {
+                    NotificationCenter.default.post(name: .toggleInspector, object: nil)
+                }
+                .keyboardShortcut("i", modifiers: [.command, .option])
             }
         }
     }

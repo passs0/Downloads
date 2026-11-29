@@ -1113,6 +1113,62 @@ final class ResolverViewModel: ObservableObject {
 
     // MARK: - Clipboard & Notifications
 
+    func removeSelectedItems() {
+        let targets = expandedSelectedTargets()
+        guard !targets.isEmpty else { return }
+        removeItems(targets)
+    }
+
+    private func expandedSelectedTargets() -> [ResolvedFileItem] {
+        let targets = selectedItems.flatMap { mirrors(for: $0) }
+        return Array(Dictionary(targets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }).values)
+    }
+
+    func downloadSelectedItems() {
+        for item in selectedItems where item.status.isResolved {
+            switch item.downloadState {
+            case .idle, .failed:
+                startDownload(for: item)
+            case .paused:
+                resumeDownload(for: item)
+            default:
+                break
+            }
+        }
+    }
+
+    func togglePauseSelectedItems() {
+        for item in selectedItems {
+            switch item.downloadState {
+            case .downloading:
+                pauseDownload(for: item)
+            case .paused:
+                resumeDownload(for: item)
+            default:
+                break
+            }
+        }
+    }
+
+    func refreshSelectedItems() {
+        for item in selectedItems where !item.downloadState.isActive {
+            refreshLink(for: item)
+        }
+    }
+
+    func copySelectedOrAllDirectLinks() {
+        let resolvedSelected = selectedItems.filter { $0.status.isResolved && !$0.directURL.isEmpty }
+        if !resolvedSelected.isEmpty {
+            let links = resolvedSelected.map(\.directURL).joined(separator: "\n")
+            copyToClipboard(
+                links,
+                label: "Copied \(resolvedSelected.count) direct link\(resolvedSelected.count == 1 ? "" : "s") to clipboard"
+            )
+        } else {
+            copyAllDirectLinks()
+        }
+    }
+
     func copyAllDirectLinks() {
         let links = filteredItems
             .filter { $0.status.isResolved && !$0.directURL.isEmpty }
@@ -1241,6 +1297,27 @@ struct ContentView: View {
             .inspector(isPresented: $vm.showInspector) {
                 FileDetailInspectorView(vm: vm, solver: solver)
                     .inspectorColumnWidth(min: 295, ideal: 345, max: 450)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pasteAndResolve)) { _ in
+                vm.pasteAndResolveFromClipboard()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .removeSelected)) { _ in
+                vm.removeSelectedItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .downloadSelected)) { _ in
+                vm.downloadSelectedItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .togglePauseSelected)) { _ in
+                vm.togglePauseSelectedItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .refreshSelected)) { _ in
+                vm.refreshSelectedItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .copyDirectLinks)) { _ in
+                vm.copySelectedOrAllDirectLinks()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
+                vm.showInspector.toggle()
             }
             .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Search files or links")
             .toolbar {
@@ -1562,6 +1639,9 @@ private struct AddLinkBarView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .background(.ultraThinMaterial)
+        .onReceive(NotificationCenter.default.publisher(for: .focusLinkField)) { _ in
+            isFocused = true
+        }
     }
 
     private func submitURL() {
