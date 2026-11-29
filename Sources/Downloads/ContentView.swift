@@ -1513,7 +1513,6 @@ private struct MainListAreaView: View {
                             groupKey: group.groupKey,
                             vm: vm
                         )
-                        .id("\(group.primary.id)-\(group.primary.downloadState.layoutPhase)-\(vm.isGroupExpanded(group.groupKey))")
                         .tag(group.primary.id)
                         .contextMenu {
                             rowContextMenu(for: group.primary, mirrors: group.mirrors)
@@ -1776,6 +1775,8 @@ private struct ResolvedFileRowView: View {
             downloadProgressSection
         }
         .padding(.vertical, 5)
+        .frame(minHeight: 44, alignment: .center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -2083,7 +2084,14 @@ private enum FlatListRow: Identifiable {
     var id: String {
         switch self {
         case .file(let group):
-            return "file-\(group.groupKey)"
+            let statusTag: String
+            switch group.primary.status {
+            case .queued: statusTag = "q"
+            case .resolving: statusTag = "w"
+            case .resolved: statusTag = "r"
+            case .failed: statusTag = "f"
+            }
+            return "file-\(group.groupKey)-\(statusTag)-\(group.primary.downloadState.layoutPhase)"
         case .mirror(let mirror, let group):
             return "mirror-\(group.groupKey)-\(mirror.id.uuidString)"
         }

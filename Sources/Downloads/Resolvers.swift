@@ -248,6 +248,9 @@ actor LinkResolverEngine {
     }
 
     private func postVikingTurnstileToken(pageURL: String, token: String) async throws -> Data {
+        guard let url = URL(string: pageURL) else { throw URLError(.badURL) }
+        let origin = "\(url.scheme ?? "https")://\(url.host ?? "vikingfile.com")"
+
         let pythonPath = Self.resolvePython3Path()
         if FileManager.default.isExecutableFile(atPath: pythonPath) {
             let pyCode = """
@@ -255,12 +258,13 @@ actor LinkResolverEngine {
             from curl_cffi import requests
             url = sys.argv[1]
             tok = sys.argv[2]
+            origin = sys.argv[3]
             r = requests.post(
                 url,
                 data={"cf-turnstile-response": tok},
                 headers={
                     "Content-Type": "application/x-www-form-urlencoded",
-                    "Origin": "https://vik1ngfile.site",
+                    "Origin": origin,
                     "Referer": url
                 },
                 impersonate="chrome",
@@ -271,7 +275,7 @@ actor LinkResolverEngine {
             if let outData = try? await Task.detached(priority: .userInitiated, operation: { () throws -> Data in
                 let proc = Process()
                 proc.executableURL = URL(fileURLWithPath: pythonPath)
-                proc.arguments = ["-c", pyCode, pageURL, token]
+                proc.arguments = ["-c", pyCode, pageURL, token, origin]
                 let pipe = Pipe()
                 proc.standardOutput = pipe
                 proc.standardError = Pipe()
@@ -283,12 +287,11 @@ actor LinkResolverEngine {
             }
         }
 
-        guard let url = URL(string: pageURL) else { throw URLError(.badURL) }
         var postReq = URLRequest(url: url)
         postReq.httpMethod = "POST"
         postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
         postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        postReq.setValue("https://vik1ngfile.site", forHTTPHeaderField: "Origin")
+        postReq.setValue(origin, forHTTPHeaderField: "Origin")
         postReq.setValue(pageURL, forHTTPHeaderField: "Referer")
         let encodedToken = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? token
         postReq.httpBody = "cf-turnstile-response=\(encodedToken)".data(using: .utf8)
@@ -958,98 +961,91 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Completing DataNodes 5s countdown & token exchange…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys, time
-        from urllib.parse import unquote, urlparse
-        from curl_cffi import requests
+        let pathParts = URL(string: cleanURL)?.pathComponents.filter { $0 != "/" } ?? []
+        let fileCode = pathParts.first ?? ""
+        guard !fileCode.isEmpty else {
+            throw NSError(domain: "DataNodes", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid DataNodes URL."
+            ])
+        }
 
-        url = sys.argv[1]
-        tok = sys.argv[2]
-        path_parts = [p for p in urlparse(url).path.split("/") if p]
-        file_code = path_parts[0] if path_parts else ""
+        let dnConfig = URLSessionConfiguration.ephemeral
+        dnConfig.httpCookieAcceptPolicy = .always
+        dnConfig.httpShouldSetCookies = true
+        let dnSession = URLSession(configuration: dnConfig)
+        defer { dnSession.invalidateAndCancel() }
 
-        s = requests.Session(impersonate="chrome")
-        r0 = s.get(url, timeout=15)
+        guard let startURL = URL(string: cleanURL) else { throw URLError(.badURL) }
+        var req0 = URLRequest(url: startURL)
+        req0.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        let (data0, resp0) = try await dnSession.data(for: req0)
+        let html0 = String(data: data0, encoding: .utf8) ?? ""
+        let pageURL = (resp0 as? HTTPURLResponse)?.url ?? URL(string: "https://datanodes.to/download")!
 
-        form_m = re.search(r'<form[^>]*id="downloadForm"[^>]*>(.*?)</form>', r0.text, re.S)
-        form_html = form_m.group(1) if form_m else r0.text
-        fname_m = re.search(r'name="fname"\\s+value="([^"]+)"', form_html)
-        fname = fname_m.group(1) if fname_m else (path_parts[1] if len(path_parts) > 1 else file_code)
+        let formHTML = firstMatch(pattern: #"<form[^>]*id="downloadForm"[^>]*>([\s\S]*?)</form>"#, in: html0) ?? html0
+        let fnameRaw = firstMatch(pattern: #"name="fname"\s+value="([^"]+)""#, in: formHTML)
+            ?? (pathParts.count > 1 ? pathParts[1] : fileCode)
+        let fname = htmlDecode(fnameRaw)
 
-        r1 = s.post(
-            r0.url,
-            data={
-                "op": "download1",
-                "usr_login": "",
-                "id": file_code,
-                "fname": fname,
-                "referer": "",
-                "method_free": "Free Download >>"
-            },
-            headers={"Referer": r0.url, "Origin": "https://datanodes.to"},
-            timeout=15
-        )
+        let formEncode: ([(String, String)]) -> Data = { pairs in
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))
+            let encoded = pairs.map { k, v in
+                let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+                let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+                return "\(ek)=\(ev)"
+            }.joined(separator: "&")
+            return encoded.data(using: .utf8) ?? Data()
+        }
 
-        rand_m = re.search(r'rand="([^"]+)"', r1.text)
-        rand_val = rand_m.group(1) if rand_m else ""
-        dl_m = re.search(r'dl-token="([^"]+)"', r1.text)
-        dl_tok = dl_m.group(1) if dl_m else ""
+        var req1 = URLRequest(url: pageURL)
+        req1.httpMethod = "POST"
+        req1.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        req1.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req1.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
+        req1.setValue("https://datanodes.to", forHTTPHeaderField: "Origin")
+        req1.httpBody = formEncode([
+            ("op", "download1"),
+            ("usr_login", ""),
+            ("id", fileCode),
+            ("fname", fname),
+            ("referer", ""),
+            ("method_free", "Free Download >>")
+        ])
+        let (data1, _) = try await dnSession.data(for: req1)
+        let html1 = String(data: data1, encoding: .utf8) ?? ""
 
-        size_label = None
-        m_og = re.search(r'<meta property="og:title" content="[^"]*\\(([^)]+)\\)">', r1.text)
-        if m_og:
-            size_label = m_og.group(1).strip()
+        let randVal = firstMatch(pattern: #"rand="([^"]+)""#, in: html1) ?? ""
+        let dlTok = firstMatch(pattern: #"dl-token="([^"]+)""#, in: html1) ?? ""
+        let fallbackSize = firstMatch(pattern: #"<meta property="og:title" content="[^"]*\(([^)]+)\)">"#, in: html1)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? item.sizeText
+        let fileName = fname.isEmpty ? item.fileName : fname
 
-        time.sleep(5.2)
+        try await Task.sleep(nanoseconds: 5_200_000_000)
 
-        r2 = s.post(
-            r0.url,
-            data={
-                "op": "download2",
-                "id": file_code,
-                "rand": rand_val,
-                "referer": r0.url,
-                "method_free": "Free Download >>",
-                "method_premium": "",
-                "g_captch__a": "1",
-                "dl_token": dl_tok,
-                "cf-turnstile-response": tok
-            },
-            headers={
-                "Referer": r0.url,
-                "Origin": "https://datanodes.to",
-                "X-Dn-Dl": "1"
-            },
-            allow_redirects=False,
-            timeout=15
-        )
+        var req2 = URLRequest(url: pageURL)
+        req2.httpMethod = "POST"
+        req2.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        req2.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req2.setValue(pageURL.absoluteString, forHTTPHeaderField: "Referer")
+        req2.setValue("https://datanodes.to", forHTTPHeaderField: "Origin")
+        req2.setValue("1", forHTTPHeaderField: "X-Dn-Dl")
+        req2.httpBody = formEncode([
+            ("op", "download2"),
+            ("id", fileCode),
+            ("rand", randVal),
+            ("referer", pageURL.absoluteString),
+            ("method_free", "Free Download >>"),
+            ("method_premium", ""),
+            ("g_captch__a", "1"),
+            ("dl_token", dlTok),
+            ("cf-turnstile-response", turnstileToken)
+        ])
+        let (data2, _) = try await dnSession.data(for: req2)
 
-        direct = None
-        try:
-            j = r2.json()
-            if j.get("url"):
-                direct = unquote(j["url"])
-        except Exception:
-            pass
-
-        print(json.dumps({"name": fname, "size_label": size_label, "direct": direct}))
-        """
-
-        var fileName = item.fileName
-        var fallbackSize = item.sizeText
         var directURL: String?
-
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, turnstileToken]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
-            }
-            if let sz = json["size_label"] as? String, !sz.isEmpty {
-                fallbackSize = sz
-            }
-            directURL = json["direct"] as? String
+        if let json = try? JSONSerialization.jsonObject(with: data2) as? [String: Any],
+           let rawURL = json["url"] as? String, !rawURL.isEmpty {
+            directURL = rawURL.removingPercentEncoding ?? rawURL
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -1107,65 +1103,69 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Requesting 24-hour signed token from DropDrive API…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, sys
-        from curl_cffi import requests
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.httpCookieAcceptPolicy = .always
+        sessionConfig.httpShouldSetCookies = true
+        let ddSession = URLSession(configuration: sessionConfig)
+        defer { ddSession.invalidateAndCancel() }
 
-        short_code = sys.argv[1]
-        tok = sys.argv[2]
-        pwd = sys.argv[3]
+        var infoComps = URLComponents(string: "https://dropdrive.rip/api/files/\(shortCode)")!
+        var infoQuery = [URLQueryItem(name: "view", value: "1")]
+        if !pwd.isEmpty { infoQuery.append(URLQueryItem(name: "pwd", value: pwd)) }
+        infoComps.queryItems = infoQuery
 
-        s = requests.Session(impersonate="chrome")
-        q = f"?view=1&pwd={pwd}" if pwd else "?view=1"
-        info = s.get(f"https://dropdrive.rip/api/files/{short_code}{q}", timeout=15).json()
-        if info.get("error"):
-            print(json.dumps({"error": info["error"]}))
-            sys.exit(0)
-
-        fid = info["id"]
-        name = info.get("name") or info.get("originalName")
-        size = info.get("size")
-
-        s.post(
-            "https://dropdrive.rip/api/files/download-verification",
-            json={"turnstile_token": tok},
-            timeout=15
-        )
-
-        dl = s.post(
-            f"https://dropdrive.rip/api/files/{fid}/token",
-            json={"pwd": pwd, "storageServerId": None, "purpose": "download"},
-            timeout=15
-        ).json()
-
-        print(json.dumps({
-            "name": name,
-            "size": size,
-            "direct": dl.get("downloadUrl"),
-            "error": dl.get("error")
-        }))
-        """
-
-        var fileName = item.fileName
-        var sizeBytes: Int64?
-        var directURL: String?
-        var apiError: String?
-
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [shortCode, turnstileToken, pwd]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let err = json["error"] as? String, !err.isEmpty {
-                apiError = err
-            }
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = n
-            }
-            if let sz = (json["size"] as? NSNumber)?.int64Value, sz > 0 {
-                sizeBytes = sz
-            }
-            directURL = json["direct"] as? String
+        var infoReq = URLRequest(url: infoComps.url!)
+        infoReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        infoReq.setValue(canonicalPageURL, forHTTPHeaderField: "Referer")
+        let (infoData, _) = try await ddSession.data(for: infoReq)
+        guard let infoJson = try? JSONSerialization.jsonObject(with: infoData) as? [String: Any] else {
+            throw NSError(domain: "DropDrive", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "Unexpected response from DropDrive metadata API."
+            ])
         }
+        if let err = infoJson["error"] as? String, !err.isEmpty {
+            throw NSError(domain: "DropDrive", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: err
+            ])
+        }
+        guard let fid = infoJson["id"] as? String, !fid.isEmpty else {
+            throw NSError(domain: "DropDrive", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "DropDrive file ID missing."
+            ])
+        }
+
+        let fileName = (infoJson["name"] as? String) ?? (infoJson["originalName"] as? String) ?? item.fileName
+        var sizeBytes: Int64?
+        if let szNum = infoJson["size"] as? NSNumber, szNum.int64Value > 0 {
+            sizeBytes = szNum.int64Value
+        } else if let szStr = infoJson["size"] as? String, let sz = Int64(szStr), sz > 0 {
+            sizeBytes = sz
+        }
+
+        var verifyReq = URLRequest(url: URL(string: "https://dropdrive.rip/api/files/download-verification")!)
+        verifyReq.httpMethod = "POST"
+        verifyReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        verifyReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        verifyReq.setValue("https://dropdrive.rip", forHTTPHeaderField: "Origin")
+        verifyReq.setValue(canonicalPageURL, forHTTPHeaderField: "Referer")
+        verifyReq.httpBody = try JSONSerialization.data(withJSONObject: ["turnstile_token": turnstileToken])
+        _ = try await ddSession.data(for: verifyReq)
+
+        var tokenReq = URLRequest(url: URL(string: "https://dropdrive.rip/api/files/\(fid)/token")!)
+        tokenReq.httpMethod = "POST"
+        tokenReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        tokenReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        tokenReq.setValue("https://dropdrive.rip", forHTTPHeaderField: "Origin")
+        tokenReq.setValue(canonicalPageURL, forHTTPHeaderField: "Referer")
+        tokenReq.httpBody = try JSONSerialization.data(withJSONObject: [
+            "pwd": pwd,
+            "storageServerId": NSNull(),
+            "purpose": "download"
+        ])
+        let (tokenData, _) = try await ddSession.data(for: tokenReq)
+        let tokenJson = (try? JSONSerialization.jsonObject(with: tokenData) as? [String: Any]) ?? [:]
+        let apiError = tokenJson["error"] as? String
+        let directURL = tokenJson["downloadUrl"] as? String
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
             throw NSError(domain: "DropDrive", code: 500, userInfo: [

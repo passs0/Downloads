@@ -161,7 +161,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         let lower = urlString.lowercased()
         if lower.contains("gofile.io/") {
             return .gofile
-        } else if lower.contains("vikingfile.com/") || lower.contains("vik1ngfile.site/") {
+        } else if lower.contains("vikingfile.com/") || lower.contains("vik1ngfile.site/") || lower.contains("vik1ngf1le.online/") || lower.contains("vik1ngf1le.site/") {
             return .vikingfile
         } else if lower.contains("pixeldrain.com/") || lower.contains("pixeldrain.net/") {
             return .pixeldrain
