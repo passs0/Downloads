@@ -2013,6 +2013,10 @@ private struct MirrorSubRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
+            Image(systemName: isSelectedMirror ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 13))
+                .foregroundStyle(isSelectedMirror ? Color.blue : Color.secondary.opacity(0.5))
+
             Image(systemName: mirror.host.symbolName)
                 .font(.system(size: 11))
                 .foregroundStyle(mirror.host.accentColor)
@@ -2049,29 +2053,17 @@ private struct MirrorSubRowView: View {
 
             Spacer()
 
-            if mirror.status.isResolved {
-                if !isSelectedMirror {
-                    Button("Use") {
-                        vm.selectMirror(mirror, replacing: primaryItem)
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .help("Set \(mirror.host.rawValue) as active mirror")
+            if mirror.status.isResolved, !mirror.downloadState.isActive && !mirror.downloadState.isCompleted {
+                Button {
+                    vm.selectMirror(mirror, replacing: primaryItem)
+                    vm.startDownload(for: mirror)
+                } label: {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.blue)
                 }
-
-                if !mirror.downloadState.isActive && !mirror.downloadState.isCompleted {
-                    Button {
-                        vm.selectMirror(mirror, replacing: primaryItem)
-                        vm.startDownload(for: mirror)
-                    } label: {
-                        Image(systemName: "arrow.down.circle.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(.blue)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Download from \(mirror.host.rawValue) (\(mirror.effectiveThreads)×)")
-                }
+                .buttonStyle(.plain)
+                .help("Download from \(mirror.host.rawValue) (\(mirror.effectiveThreads)×)")
             } else if mirror.status.isFailed {
                 Button("Retry") {
                     vm.retryItem(mirror)
@@ -2081,9 +2073,18 @@ private struct MirrorSubRowView: View {
                 .foregroundStyle(.blue)
             }
         }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if mirror.status.isResolved {
+                vm.selectMirror(mirror, replacing: primaryItem)
+            }
+        }
         .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.vertical, 5)
+        .background(
+            (isSelectedMirror ? Color.blue.opacity(0.08) : Color.secondary.opacity(0.06)),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
     }
 }
 
