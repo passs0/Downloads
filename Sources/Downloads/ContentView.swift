@@ -1529,7 +1529,7 @@ private struct MainListAreaView: View {
                     }
                 }
             }
-            .listStyle(.inset(alternatesRowBackgrounds: true))
+            .listStyle(.inset)
             .onDeleteCommand {
                 let targets = vm.selectedItems.flatMap { vm.mirrors(for: $0) }
                 let unique = Array(Dictionary(targets.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }).values)
@@ -2058,17 +2058,7 @@ private struct MirrorSubRowView: View {
 
             Spacer()
 
-            if mirror.status.isResolved, !mirror.downloadState.isActive && !mirror.downloadState.isCompleted {
-                Button {
-                    vm.selectMirror(mirror, replacing: primaryItem)
-                    vm.startDownload(for: mirror)
-                } label: {
-                    Label("Download", systemImage: "arrow.down.circle.fill")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help("Download from \(mirror.host.rawValue) (\(mirror.effectiveThreads)×)")
-            } else if mirror.status.isFailed {
+            if mirror.status.isFailed {
                 Button("Retry") {
                     vm.retryItem(mirror)
                 }
