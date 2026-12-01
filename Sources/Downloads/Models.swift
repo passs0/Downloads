@@ -30,6 +30,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
     case filekeeper = "FileKeeper"
     case mocha = "Mocha"
     case mega = "MEGA"
+    case uploadhaven = "UploadHaven"
     case unknown = "Unknown"
 
     var id: String { rawValue }
@@ -62,6 +63,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filekeeper: return "lock.doc.fill"
         case .mocha: return "cup.and.saucer.fill"
         case .mega: return "m.circle.fill"
+        case .uploadhaven: return "arrow.down.doc.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -94,6 +96,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filekeeper: return .blue
         case .mocha: return .brown
         case .mega: return .red
+        case .uploadhaven: return .green
         case .unknown: return .secondary
         }
     }
@@ -126,6 +129,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filekeeper: return 4
         case .mocha: return 8
         case .mega: return 1
+        case .uploadhaven: return 4
         case .unknown: return 4
         }
     }
@@ -158,6 +162,7 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         case .filekeeper: return "Direct FileKeeper XFS Link"
         case .mocha: return "Signed Mocha Turnstile Ticket Link"
         case .mega: return "AES-128-CTR Encrypted Stream (Decrypted Natively)"
+        case .uploadhaven: return "Direct UploadHaven CDN Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -166,6 +171,8 @@ enum SupportedHost: String, CaseIterable, Identifiable, Codable {
         let lower = urlString.lowercased()
         if lower.contains("mega.nz/") || lower.contains("mega.co.nz/") {
             return .mega
+        } else if lower.contains("uploadhaven.com/") {
+            return .uploadhaven
         } else if lower.contains("gofile.io/") {
             return .gofile
         } else if lower.contains("vikingfile.com/") || lower.contains("vik1ngfile.site/") || lower.contains("vik1ngf1le.online/") || lower.contains("vik1ngf1le.site/") {

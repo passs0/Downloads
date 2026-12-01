@@ -79,9 +79,11 @@ actor LinkResolverEngine {
             return try await resolveMocha(item: item, password: password, onProgress: onProgress)
         case .mega:
             return try await resolveMega(item: item, onProgress: onProgress)
+        case .uploadhaven:
+            return try await resolveUploadHaven(item: item, onProgress: onProgress)
         case .unknown:
             throw NSError(domain: "LinkResolver", code: 400, userInfo: [
-                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MEGA, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm, VikingFile, Workupload."
+                NSLocalizedDescriptionKey: "Unsupported URL host. Supported hosts: 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MEGA, MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm, UploadHaven, VikingFile, Workupload."
             ])
         }
     }
@@ -2926,6 +2928,145 @@ actor LinkResolverEngine {
         }
     }
 
+    // MARK: - UploadHaven Resolver
+
+    private func resolveUploadHaven(
+        item: ResolvedFileItem,
+        onProgress: @MainActor @Sendable (String) -> Void
+    ) async throws -> [ResolvedFileItem] {
+        let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
+        guard let pageURL = URL(string: cleanURL) else { throw URLError(.badURL) }
+
+        await onProgress("Fetching UploadHaven page & session tokens…")
+        let uhConfig = URLSessionConfiguration.ephemeral
+        uhConfig.httpCookieAcceptPolicy = .always
+        uhConfig.httpShouldSetCookies = true
+        let redirectDelegate = NoRedirectDelegate()
+        let uhSession = URLSession(configuration: uhConfig, delegate: redirectDelegate, delegateQueue: nil)
+        defer { uhSession.invalidateAndCancel() }
+
+        var getReq = URLRequest(url: pageURL)
+        getReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        getReq.setValue("https://uploadhaven.com/", forHTTPHeaderField: "Referer")
+        let (htmlData, _) = try await uhSession.data(for: getReq)
+        let html = String(data: htmlData, encoding: .utf8) ?? ""
+
+        if html.contains("Hotlink protection active") {
+            throw NSError(domain: "UploadHaven", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "UploadHaven hotlink protection rejected the request."
+            ])
+        }
+
+        let token = firstMatch(pattern: #"name="_token"[^>]*value="([^"]+)""#, in: html)
+            ?? firstMatch(pattern: #"value="([^"]+)"[^>]*name="_token""#, in: html)
+        let key = firstMatch(pattern: #"name="key"[^>]*value="([^"]+)""#, in: html) ?? ""
+        let time = firstMatch(pattern: #"name="time"[^>]*value="([^"]+)""#, in: html) ?? ""
+        let hash = firstMatch(pattern: #"name="hash"[^>]*value="([^"]+)""#, in: html) ?? ""
+        let claim = firstMatch(pattern: #"name="claim"[^>]*value="([^"]+)""#, in: html)
+
+        guard let formToken = token, !formToken.isEmpty, !key.isEmpty, !hash.isEmpty else {
+            throw NSError(domain: "UploadHaven", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "UploadHaven file not found or form tokens missing."
+            ])
+        }
+
+        let fileNameRaw = firstMatch(pattern: #"<div class="uh-dl-fname">([^<]+)</div>"#, in: html)
+        let sizeRaw = firstMatch(pattern: #"<div class="uh-dl-fsize">([^<]+)</div>"#, in: html)
+        let fileName = fileNameRaw.map { htmlDecode($0) } ?? item.fileName
+        let fallbackSize = sizeRaw.map { htmlDecode($0) } ?? item.sizeText
+
+        let secondsStr = firstMatch(pattern: #"let\s+seconds\s*=\s*(\d+)\s*;"#, in: html) ?? "15"
+        let waitSeconds = Double(Int(secondsStr) ?? 15)
+        let sitekey = firstMatch(pattern: #"data-sitekey="([^"]+)""#, in: html) ?? "0x4AAAAAAEOwKWvRziUZN0oV"
+        let startTime = Date()
+
+        await onProgress("Solving UploadHaven Turnstile challenge…")
+        let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
+            pageURL: cleanURL,
+            sitekey: sitekey
+        )
+
+        let remaining = waitSeconds + 0.5 - Date().timeIntervalSince(startTime)
+        if remaining > 0 {
+            await onProgress("Waiting \(Int(ceil(remaining)))s for UploadHaven countdown…")
+            try await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        }
+
+        await onProgress("Submitting UploadHaven download form…")
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.~"))
+        var pairs: [(String, String)] = [
+            ("_token", formToken),
+            ("key", key),
+            ("time", time),
+            ("hash", hash),
+            ("type", "free"),
+            ("cf-turnstile-response", turnstileToken)
+        ]
+        if let claim, !claim.isEmpty {
+            pairs.append(("claim", claim))
+        }
+        let bodyStr = pairs.map { k, v in
+            let ek = k.addingPercentEncoding(withAllowedCharacters: allowed) ?? k
+            let ev = v.addingPercentEncoding(withAllowedCharacters: allowed) ?? v
+            return "\(ek)=\(ev)"
+        }.joined(separator: "&")
+
+        var postReq = URLRequest(url: pageURL)
+        postReq.httpMethod = "POST"
+        postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        postReq.setValue("https://uploadhaven.com", forHTTPHeaderField: "Origin")
+        postReq.setValue(cleanURL, forHTTPHeaderField: "Referer")
+        postReq.httpBody = bodyStr.data(using: .utf8)
+
+        let (postData, postResp) = try await uhSession.data(for: postReq)
+        var directURL: String?
+
+        if let http = postResp as? HTTPURLResponse,
+           (300...399).contains(http.statusCode),
+           let location = http.value(forHTTPHeaderField: "Location"), !location.isEmpty {
+            directURL = URL(string: location, relativeTo: pageURL)?.absoluteString ?? location
+        } else {
+            let postHTML = String(data: postData, encoding: .utf8) ?? ""
+            if let href = firstMatch(pattern: #"<a[^>]*href="(https?://[^"]+)"[^>]*>(?:[^<]*click here|[^<]*Download)"#, in: postHTML) {
+                directURL = htmlDecode(href)
+            } else if let href = firstMatch(pattern: #"href="(https?://[^"/]+\.uploadhaven\.com/[^"]+)""#, in: postHTML) {
+                directURL = htmlDecode(href)
+            } else if let loc = firstMatch(pattern: #"window\.location(?:\.href)?\s*=\s*['"](https?://[^'"]+)['"]"#, in: postHTML) {
+                directURL = htmlDecode(loc)
+            } else if let errMsg = firstMatch(pattern: #"<div class="alert alert-danger[^"]*">([\s\S]*?)</div>"#, in: postHTML) {
+                let stripped = errMsg.replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+                let cleaned = htmlDecode(stripped).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+                if !cleaned.isEmpty {
+                    throw NSError(domain: "UploadHaven", code: 403, userInfo: [
+                        NSLocalizedDescriptionKey: cleaned
+                    ])
+                }
+            }
+        }
+
+        guard let finalDirect = directURL, !finalDirect.isEmpty else {
+            throw NSError(domain: "UploadHaven", code: 500, userInfo: [
+                NSLocalizedDescriptionKey: "UploadHaven did not return a direct download URL."
+            ])
+        }
+
+        await onProgress("Verifying UploadHaven CDN byte-range & size headers…")
+        let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
+
+        var resolved = item
+        resolved.fileName = probe.fileName ?? fileName
+        resolved.sizeBytes = probe.contentLength
+        resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? fallbackSize
+        resolved.directURL = finalDirect
+        resolved.refererURL = cleanURL
+        resolved.resumability = probe.acceptsRanges
+            ? .resumable(maxThreads: 4)
+            : .singleStreamOnly(reason: "UploadHaven server did not advertise Accept-Ranges: bytes.")
+        resolved.status = .resolved
+        return [resolved]
+    }
+
     // MARK: - Networking & Parsing Helpers
 
     private func performRequest(_ request: URLRequest) async throws -> (Data, URLResponse) {
@@ -3084,5 +3225,17 @@ actor LinkResolverEngine {
             }
         }
         return urls
+    }
+}
+
+private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
