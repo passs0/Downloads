@@ -1063,7 +1063,10 @@ final class ResolverViewModel: ObservableObject {
             }
         }
 
-        guard !tracked.isEmpty else { return }
+        guard !tracked.isEmpty else {
+            updateDockProgress()
+            return
+        }
 
         for (id, gid) in tracked {
             do {
@@ -1095,6 +1098,10 @@ final class ResolverViewModel: ObservableObject {
                         let completedSnapshot = item
                         Task { @MainActor [weak self] in
                             self?.markMatchingMirrorsCompleted(for: completedSnapshot, localPath: path)
+                            DockAndNotificationManager.shared.notifyDownloadCompleted(
+                                fileName: completedSnapshot.fileName,
+                                sizeText: completedSnapshot.sizeText
+                            )
                         }
                     case "error":
                         let msg = info.errorMessage ?? "aria2c download error"
@@ -1109,6 +1116,24 @@ final class ResolverViewModel: ObservableObject {
                 // Keep existing state on transient RPC poll error
             }
         }
+
+        updateDockProgress()
+    }
+
+    private func updateDockProgress() {
+        var activePairs: [(completed: Int64, total: Int64)] = []
+        var hasStarting = false
+        for item in items {
+            switch item.downloadState {
+            case .starting:
+                hasStarting = true
+            case .downloading(_, let completed, let total, _, _):
+                activePairs.append((completed: completed, total: total > 0 ? total : (item.sizeBytes ?? 0)))
+            default:
+                break
+            }
+        }
+        DockAndNotificationManager.shared.updateDockProgress(activeDownloads: activePairs, hasStarting: hasStarting)
     }
 
     // MARK: - Clipboard & Notifications
