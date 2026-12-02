@@ -57,6 +57,16 @@ struct DownloadsApp: App {
         .windowToolbarStyle(.unified(showsTitle: true))
         .defaultSize(width: 1140, height: 700)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    UpdateChecker.check(
+                        repo: "passs0/Downloads",
+                        appName: "Downloads",
+                        fallbackURL: URL(string: "https://github.com/passs0/Downloads/releases")
+                    )
+                }
+            }
+
             CommandGroup(replacing: .importExport) {
                 Button("Open .dlc File…") {
                     NotificationCenter.default.post(name: .openDLCPanel, object: nil)
