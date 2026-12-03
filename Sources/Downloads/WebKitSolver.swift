@@ -343,6 +343,109 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         ])
     }
 
+    /// Loads a FuckingFast page in WebKit, clears any Cloudflare challenge, and extracts the direct dl.fuckingfast.co URL.
+    func solveFuckingFastPage(pageURL: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
+        await acquireLock()
+        defer { releaseLock() }
+        try Task.checkCancellation()
+
+        currentActivity = "Solving FuckingFast Cloudflare check…"
+        showSolverWindow(title: "Verifying FuckingFast Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.load(URLRequest(url: url))
+
+        let checkJS = """
+        (function() {
+            var title = document.title || "";
+            var html = document.documentElement ? document.documentElement.innerHTML : "";
+            var text = document.body ? (document.body.innerText || "") : "";
+            var lowerTitle = title.toLowerCase();
+            var isCf = lowerTitle.indexOf("just a moment") !== -1 || lowerTitle.indexOf("attention required") !== -1;
+
+            var direct = window.__ffDirect || "";
+            if (!direct) {
+                var mWin = html.match(/window\\.open\\(["'](https?:\\/\\/[^"']+\\/dl\\/[^"']+)["']/);
+                if (mWin) {
+                    direct = mWin[1];
+                } else {
+                    var dlLink = document.querySelector("a[href*='/dl/']");
+                    if (dlLink && dlLink.href) direct = dlLink.href;
+                }
+            }
+
+            if (!direct && !isCf && html.length > 200 && !window.__ffFetching) {
+                window.__ffFetching = true;
+                var parts = location.pathname.replace(/^\\/+|\\/+$/g, "").split("/");
+                var fid = (parts[0] === "f" && parts.length > 1) ? parts[1] : parts[0];
+                if (fid) {
+                    fetch("/f/" + fid + "/go", {
+                        method: "POST",
+                        headers: {
+                            "HX-Request": "true",
+                            "HX-Current-URL": location.href
+                        }
+                    }).then(function(r) {
+                        var h = r.headers.get("hx-redirect") || r.headers.get("HX-Redirect") || "";
+                        if (h) {
+                            window.__ffDirect = h;
+                        } else if (r.url && r.url.indexOf("/dl/") !== -1) {
+                            window.__ffDirect = r.url;
+                        }
+                    }).catch(function() {});
+                }
+            }
+
+            var sizeM = text.match(/Size:\\s*([0-9.,]+\\s*[KMGT]?i?B)/i);
+            var box = Array.from(document.querySelectorAll("div")).find(e => {
+                var r = e.getBoundingClientRect();
+                return r.height > 60 && r.height < 75 && r.top > 100 && r.top < 480;
+            });
+            var br = box ? box.getBoundingClientRect() : null;
+            return JSON.stringify({
+                title: title,
+                isCf: isCf,
+                direct: direct,
+                size: sizeM ? sizeM[1] : "",
+                bx: br ? br.left : 0,
+                by: br ? br.top : 0,
+                bh: br ? br.height : 0
+            });
+        })()
+        """
+
+        for tick in 1...35 {
+            try await Task.sleep(nanoseconds: tick == 1 ? 700_000_000 : 1_100_000_000)
+            if userCancelledChallenge { throw CancellationError() }
+            guard let info = await evalJSON(checkJS) else { continue }
+            let title = info["title"] as? String ?? ""
+            let isCf = info["isCf"] as? Bool ?? false
+            let direct = info["direct"] as? String ?? ""
+            let size = (info["size"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+
+            if !direct.isEmpty && direct.hasPrefix("http") {
+                let cleanTitle = (title.isEmpty || isCf)
+                    ? ResolvedFileItem.inferFilename(from: pageURL)
+                    : title.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (directURL: direct, fileName: cleanTitle, sizeText: size.isEmpty ? "—" : size)
+            }
+
+            if isCf,
+               let bh = info["bh"] as? Double, bh > 20,
+               let bx = info["bx"] as? Double, let by = info["by"] as? Double {
+                if tick % 2 == 0 {
+                    sendTrustedClick(domX: bx + 30, domY: by + 34)
+                }
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for FuckingFast challenge to complete."
+        ])
+    }
+
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,

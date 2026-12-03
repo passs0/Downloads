@@ -28,7 +28,7 @@
 
 ## Install
 
-Download **`Downloads-1.4.3.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
+Download **`Downloads-1.4.4.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`) and `curl_cffi` (`pip install curl_cffi`).
 

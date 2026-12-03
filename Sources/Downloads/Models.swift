@@ -462,6 +462,13 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
 
     static func inferFilename(from urlString: String) -> String {
         guard let url = URL(string: urlString) else { return urlString }
+        if let frag = url.fragment?.removingPercentEncoding,
+           !frag.isEmpty,
+           !frag.hasPrefix("!"),
+           !frag.hasPrefix("F!"),
+           frag.contains(".") {
+            return frag
+        }
         let last = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         if !last.isEmpty && last != "/" && !last.starts(with: "?") {
             return last

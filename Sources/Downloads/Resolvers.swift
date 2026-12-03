@@ -754,74 +754,18 @@ actor LinkResolverEngine {
             return [resolved]
         }
 
-        await onProgress("Requesting direct CDN link from FuckingFast…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from urllib.parse import urlparse
-        from curl_cffi import requests
+        await onProgress("Resolving FuckingFast link in WebKit…")
+        let result = try await WebKitSolver.shared.solveFuckingFastPage(pageURL: cleanURL)
 
-        url = sys.argv[1]
-        parsed = urlparse(url)
-        path = parsed.path.strip("/")
-        file_id = path[2:].split("/", 1)[0] if path.startswith("f/") else path.split("/", 1)[0]
-        base = f"{parsed.scheme}://{parsed.netloc}"
-
-        s = requests.Session(impersonate="chrome")
-        r = s.get(url, timeout=15)
-        html = r.text
-
-        name = None
-        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
-        if m_title:
-            name = m_title.group(1).strip()
-
-        size_label = None
-        m_size = re.search(r"Size:\\s*([0-9.,]+\\s*[KMGT]?i?B)", html, re.I)
-        if m_size:
-            size_label = m_size.group(1).strip()
-
-        direct = None
-        m_win = re.search(r'window\\.open\\(["\\x27](https?://[^"\\x27]+/dl/[^"\\x27]+)["\\x27]', html)
-        if m_win:
-            direct = m_win.group(1)
-        else:
-            r_go = s.post(
-                f"{base}/f/{file_id}/go",
-                headers={
-                    "HX-Request": "true",
-                    "HX-Current-URL": url,
-                    "Referer": url,
-                    "Origin": base
-                },
-                timeout=15
-            )
-            direct = r_go.headers.get("hx-redirect") or r_go.headers.get("HX-Redirect")
-
-        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
-        """
-
+        let fragmentName = URL(string: rawURL)?.fragment?.removingPercentEncoding
         var fileName = item.fileName
-        var fallbackSize = item.sizeText
-        var directURL: String?
-
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("just a moment") {
-                fileName = htmlDecode(n)
-            }
-            if let sz = json["size_label"] as? String, !sz.isEmpty {
-                fallbackSize = sz
-            }
-            directURL = json["direct"] as? String
+        if let frag = fragmentName, !frag.isEmpty, frag.contains(".") {
+            fileName = frag
+        } else if !result.fileName.isEmpty && !result.fileName.lowercased().contains("just a moment") {
+            fileName = htmlDecode(result.fileName)
         }
-
-        guard let finalDirect = directURL, !finalDirect.isEmpty else {
-            throw NSError(domain: "FuckingFast", code: 500, userInfo: [
-                NSLocalizedDescriptionKey: "FuckingFast did not return a direct dl.fuckingfast.co link."
-            ])
-        }
+        let fallbackSize = result.sizeText
+        let finalDirect = result.directURL
 
         await onProgress("Probing dl.fuckingfast.co CDN for byte-range & size…")
         let probe = await probeDirectURLHeaders(urlString: finalDirect, referer: cleanURL)
