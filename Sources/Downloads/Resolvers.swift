@@ -21,6 +21,41 @@ actor LinkResolverEngine {
         return URLSession(configuration: config)
     }()
 
+    private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            nil
+        }
+    }
+
+    private lazy var noRedirectDelegate = NoRedirectDelegate()
+
+    private lazy var noRedirectSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.httpCookieStorage = directSession.configuration.httpCookieStorage
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 30
+        return URLSession(configuration: config, delegate: noRedirectDelegate, delegateQueue: nil)
+    }()
+
+    private func performNoRedirectRequest(_ request: URLRequest) async throws -> (Data, HTTPURLResponse?) {
+        let (data, response) = try await noRedirectSession.data(for: request)
+        return (data, response as? HTTPURLResponse)
+    }
+
+    private func makeBrowserRequest(url: URL, referer: String? = nil, origin: String? = nil) -> URLRequest {
+        var req = URLRequest(url: url)
+        req.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
+        if let referer { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        if let origin { req.setValue(origin, forHTTPHeaderField: "Origin") }
+        return req
+    }
+
     func resolve(
         item: ResolvedFileItem,
         password: String? = nil,
@@ -256,48 +291,9 @@ actor LinkResolverEngine {
         guard let url = URL(string: pageURL) else { throw URLError(.badURL) }
         let origin = "\(url.scheme ?? "https")://\(url.host ?? "vikingfile.com")"
 
-        let pythonPath = Self.resolvePython3Path()
-        if FileManager.default.isExecutableFile(atPath: pythonPath) {
-            let pyCode = """
-            import sys
-            from curl_cffi import requests
-            url = sys.argv[1]
-            tok = sys.argv[2]
-            origin = sys.argv[3]
-            r = requests.post(
-                url,
-                data={"cf-turnstile-response": tok},
-                headers={
-                    "Content-Type": "application/x-www-form-urlencoded",
-                    "Origin": origin,
-                    "Referer": url
-                },
-                impersonate="chrome",
-                timeout=15
-            )
-            sys.stdout.write(r.text)
-            """
-            if let outData = try? await Task.detached(priority: .userInitiated, operation: { () throws -> Data in
-                let proc = Process()
-                proc.executableURL = URL(fileURLWithPath: pythonPath)
-                proc.arguments = ["-c", pyCode, pageURL, token, origin]
-                let pipe = Pipe()
-                proc.standardOutput = pipe
-                proc.standardError = Pipe()
-                try proc.run()
-                proc.waitUntilExit()
-                return pipe.fileHandleForReading.readDataToEndOfFile()
-            }).value, !outData.isEmpty {
-                return outData
-            }
-        }
-
-        var postReq = URLRequest(url: url)
+        var postReq = makeBrowserRequest(url: url, referer: pageURL, origin: origin)
         postReq.httpMethod = "POST"
-        postReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
         postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        postReq.setValue(origin, forHTTPHeaderField: "Origin")
-        postReq.setValue(pageURL, forHTTPHeaderField: "Referer")
         let encodedToken = token.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-_."))) ?? token
         postReq.httpBody = "cf-turnstile-response=\(encodedToken)".data(using: .utf8)
         let (data, _) = try await performRequest(postReq)
@@ -355,13 +351,7 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Authenticating guest session with Gofile API…")
-
-        if let items = try? await resolveGofileViaURLSession(sourceItem: item, contentID: contentID, password: password) {
-            return items
-        }
-
-        await onProgress("Routing Gofile API request via en0 interface…")
-        return try await resolveGofileViaHelper(sourceItem: item, contentID: contentID, password: password)
+        return try await resolveGofileViaURLSession(sourceItem: item, contentID: contentID, password: password)
     }
 
     private func resolveGofileViaURLSession(
@@ -424,66 +414,8 @@ actor LinkResolverEngine {
         }
 
         throw NSError(domain: "Gofile", code: 502, userInfo: [
-            NSLocalizedDescriptionKey: "Direct Gofile connection failed; falling back to en0 NAT64."
+            NSLocalizedDescriptionKey: "Could not reach api.gofile.io."
         ])
-    }
-
-    private func resolveGofileViaHelper(
-        sourceItem: ResolvedFileItem,
-        contentID: String,
-        password: String?
-    ) async throws -> [ResolvedFileItem] {
-        let pythonPath = Self.resolvePython3Path()
-        let scriptDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".gemini/antigravity/scratch/gofile-direct-link").path
-        guard FileManager.default.fileExists(atPath: pythonPath),
-              FileManager.default.fileExists(atPath: scriptDir) else {
-            throw NSError(domain: "Gofile", code: 500, userInfo: [
-                NSLocalizedDescriptionKey: "Could not reach api.gofile.io directly."
-            ])
-        }
-
-        let inlinePy = """
-        import sys, json
-        sys.path.insert(0, "\(scriptDir)")
-        import run
-        gf = run.GoFile()
-        data = gf.fetch_content_data("\(contentID)", \(password != nil && !password!.isEmpty ? "\"\(password!)\"" : "None"))
-        print("GOFILE_JSON_START")
-        print(json.dumps({"token": gf.token, "response": data}))
-        """
-
-        let output = try await Task.detached(priority: .userInitiated) { () -> String in
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: pythonPath)
-            proc.arguments = ["-c", inlinePy]
-            let pipe = Pipe()
-            proc.standardOutput = pipe
-            proc.standardError = Pipe()
-            try proc.run()
-            proc.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
-        }.value
-
-        guard let markerRange = output.range(of: "GOFILE_JSON_START") else {
-            throw NSError(domain: "Gofile", code: 500, userInfo: [
-                NSLocalizedDescriptionKey: "Failed to fetch Gofile contents."
-            ])
-        }
-        let jsonPart = output[markerRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let jsonData = jsonPart.data(using: .utf8),
-              let wrapper = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
-              let tok = wrapper["token"] as? String,
-              let resp = wrapper["response"] as? [String: Any],
-              resp["status"] as? String == "ok",
-              let dataDict = resp["data"] as? [String: Any] else {
-            throw NSError(domain: "Gofile", code: 500, userInfo: [
-                NSLocalizedDescriptionKey: "Gofile API returned an error or rate limit."
-            ])
-        }
-
-        return parseGofileChildren(sourceItem: sourceItem, dataDict: dataDict, token: tok)
     }
 
     private func parseGofileChildren(
@@ -651,59 +583,43 @@ actor LinkResolverEngine {
     ) async throws -> [ResolvedFileItem] {
         await onProgress("Fetching signed HTMX download token from Buzzheavier…")
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
-
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from urllib.parse import urlparse
-        from curl_cffi import requests
-
-        url = sys.argv[1]
-        parsed = urlparse(url)
-        base = f"{parsed.scheme}://{parsed.netloc}"
-        s = requests.Session(impersonate="chrome")
-        r = s.get(url, timeout=15)
-        html = r.text
-
-        name = None
-        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
-        if m_title:
-            name = m_title.group(1).strip()
-
-        md5 = None
-        m_md5 = re.search(r"MD5:</strong><code[^>]*>([a-fA-F0-9]{32})</code>", html, re.I)
-        if m_md5:
-            md5 = m_md5.group(1).strip()
-
-        m_hx = re.search(r'hx-get="(/[^"]+/download(?:\\?[^"]*)?)"', html)
-        dl_path = m_hx.group(1) if m_hx else parsed.path.rstrip("/") + "/download"
-        dl_url = base + dl_path
-
-        r_dl = s.get(
-            dl_url,
-            headers={
-                "HX-Request": "true",
-                "HX-Current-URL": url,
-                "Referer": url
-            },
-            timeout=15
-        )
-        direct = r_dl.headers.get("hx-redirect") or r_dl.headers.get("HX-Redirect")
-        print(json.dumps({"name": name, "md5": md5, "direct": direct}))
-        """
+        guard let pageURL = URL(string: cleanURL),
+              let scheme = pageURL.scheme,
+              let host = pageURL.host else {
+            throw URLError(.badURL)
+        }
+        let baseURL = "\(scheme)://\(host)"
 
         var fileName = item.fileName
         var md5Hash: String?
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("just a moment") {
-                fileName = htmlDecode(n)
+        if let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let title = firstMatch(pattern: "<title>([^<]+)</title>", in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty,
+               !title.lowercased().contains("just a moment") {
+                fileName = htmlDecode(title)
             }
-            md5Hash = json["md5"] as? String
-            directURL = json["direct"] as? String
+            md5Hash = firstMatch(pattern: #"MD5:</strong><code[^>]*>([a-fA-F0-9]{32})</code>"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let dlPath = firstMatch(pattern: #"hx-get="(/[^"]+/download(?:\?[^"]*)?)""#, in: html)
+                ?? (pageURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
+                    ? "/download"
+                    : pageURL.path.replacingOccurrences(of: "/+$", with: "", options: .regularExpression) + "/download")
+
+            if let dlURL = URL(string: baseURL + dlPath) {
+                var hxReq = makeBrowserRequest(url: dlURL, referer: cleanURL)
+                hxReq.setValue("true", forHTTPHeaderField: "HX-Request")
+                hxReq.setValue(cleanURL, forHTTPHeaderField: "HX-Current-URL")
+                if let (_, httpResp) = try? await performNoRedirectRequest(hxReq),
+                   let resp = httpResp {
+                    directURL = resp.value(forHTTPHeaderField: "HX-Redirect")
+                        ?? resp.value(forHTTPHeaderField: "hx-redirect")
+                }
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty, finalDirect != cleanURL else {
@@ -791,78 +707,55 @@ actor LinkResolverEngine {
     ) async throws -> [ResolvedFileItem] {
         await onProgress("Resolving MediaFire download link…")
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
-
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import base64, json, re, sys
-        from curl_cffi import requests
-
-        url = sys.argv[1]
-        s = requests.Session(impersonate="chrome")
-
-        # 1. Check if URL redirects immediately (Direct Download enabled on file)
-        r = s.get(url, allow_redirects=False, timeout=15)
-        if r.status_code in (301, 302, 303, 307, 308):
-            loc = r.headers.get("location", "")
-            if "download" in loc and "mediafire.com" in loc:
-                print(json.dumps({"direct": loc}))
-                sys.exit(0)
-
-        # Follow to landing page if needed
-        if r.status_code in (301, 302, 303, 307, 308):
-            r = s.get(url, allow_redirects=True, timeout=15)
-
-        html = r.text
-        name = None
-        m_title = re.search(r"<div class=\\"filename\\">([^<]+)</div>", html) or re.search(r"<title>([^<]+)</title>", html)
-        if m_title:
-            t = m_title.group(1).strip()
-            if t != "File sharing and storage made simple":
-                name = t
-
-        # 2. Check classic #downloadButton href or data-scrambled-url
-        direct = None
-        m_scram = re.search(r'data-scrambled-url="([A-Za-z0-9+/=]+)"', html)
-        if m_scram:
-            try:
-                direct = base64.b64decode(m_scram.group(1)).decode("utf-8")
-            except Exception:
-                pass
-
-        if not direct:
-            m_href = re.search(r'href="(https?://download[0-9]*\\.mediafire\\.com/[^"]+)"', html)
-            if m_href:
-                direct = m_href.group(1)
-
-        # 3. Check 2026 #deferredDownloadButton JWT security_token
-        if not direct:
-            m_jwt = re.search(r'data-security-token="(eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+)"', html)
-            if m_jwt:
-                r_dl = s.post(
-                    "https://www.mediafire.com/download_link.php",
-                    data={"security_token": m_jwt.group(1)},
-                    headers={"X-Requested-With": "XMLHttpRequest", "Referer": url},
-                    timeout=15
-                )
-                try:
-                    j = r_dl.json()
-                    direct = j.get("download_url")
-                except Exception:
-                    pass
-
-        print(json.dumps({"name": name, "direct": direct}))
-        """
+        guard let pageURL = URL(string: cleanURL) else { throw URLError(.badURL) }
 
         var fileName = item.fileName
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
+        // 1. Check if URL redirects immediately (Direct Download enabled on file)
+        if let (_, firstResp) = try? await performNoRedirectRequest(makeBrowserRequest(url: pageURL)),
+           let loc = firstResp?.value(forHTTPHeaderField: "Location"),
+           loc.contains("download"), loc.contains("mediafire.com") {
+            directURL = loc
+        }
+
+        if directURL == nil,
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let rawTitle = firstMatch(pattern: #"<div class="filename">([^<]+)</div>"#, in: html)
+                ?? firstMatch(pattern: #"<title>([^<]+)</title>"#, in: html) {
+                let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty, trimmed != "File sharing and storage made simple" {
+                    fileName = htmlDecode(trimmed)
+                }
             }
-            directURL = json["direct"] as? String
+
+            if let scrambled = firstMatch(pattern: #"data-scrambled-url="([A-Za-z0-9+/=]+)""#, in: html),
+               let decodedData = Data(base64Encoded: scrambled),
+               let decodedURL = String(data: decodedData, encoding: .utf8),
+               !decodedURL.isEmpty {
+                directURL = decodedURL
+            }
+
+            if directURL == nil {
+                directURL = firstMatch(pattern: #"href="(https?://download[0-9]*\.mediafire\.com/[^"]+)""#, in: html)
+            }
+
+            if directURL == nil,
+               let jwt = firstMatch(pattern: #"data-security-token="(eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)""#, in: html),
+               let dlEndpoint = URL(string: "https://www.mediafire.com/download_link.php") {
+                var postReq = makeBrowserRequest(url: dlEndpoint, referer: cleanURL)
+                postReq.httpMethod = "POST"
+                postReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+                postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                let encoded = jwt.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? jwt
+                postReq.httpBody = "security_token=\(encoded)".data(using: .utf8)
+                if let (dlData, _) = try? await performRequest(postReq),
+                   let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+                   let urlStr = json["download_url"] as? String, !urlStr.isEmpty {
+                    directURL = urlStr
+                }
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -1169,58 +1062,50 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Resolving Rootz Alcyone CDN redirect…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from urllib.parse import parse_qs, unquote, urlparse
-        from curl_cffi import requests
-
-        short_code = sys.argv[1]
-        pwd = sys.argv[2]
-        s = requests.Session(impersonate="chrome")
-
-        page_url = f"https://www.rootz.so/d/{short_code}"
-        r_page = s.get(page_url, timeout=15)
-        name = None
-        m_title = re.search(r"<title>([^<]+)</title>", r_page.text, re.I)
-        if m_title:
-            t = m_title.group(1).strip()
-            if "rootz" not in t.lower() and "404" not in t.lower():
-                name = t
-
-        dl_token = ""
-        if pwd:
-            r_ver = s.post(
-                "https://www.rootz.so/api/files/verify-download",
-                json={"shortId": short_code, "password": pwd},
-                timeout=15
-            ).json()
-            dl_token = r_ver.get("token") or ""
-
-        proxy_url = f"https://www.rootz.so/api/files/proxy-download/{short_code}"
-        if dl_token:
-            proxy_url += f"?download_token={dl_token}"
-
-        r_dl = s.get(proxy_url, headers={"Referer": page_url}, allow_redirects=False, timeout=15)
-        direct = r_dl.headers.get("Location") or r_dl.headers.get("location")
-        if direct and not name:
-            qs = parse_qs(urlparse(direct).query)
-            if "filename" in qs and qs["filename"]:
-                name = unquote(qs["filename"][0])
-
-        print(json.dumps({"name": name, "direct": direct}))
-        """
-
+        let pageURLString = "https://www.rootz.so/d/\(shortCode)"
         var fileName = item.fileName
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [shortCode, password ?? ""]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
+        if let pageURL = URL(string: pageURLString),
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8),
+           let title = firstMatch(pattern: "<title>([^<]+)</title>", in: html)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty,
+           !title.lowercased().contains("rootz"),
+           !title.lowercased().contains("404") {
+            fileName = htmlDecode(title)
+        }
+
+        var dlToken = ""
+        if let pwd = password, !pwd.isEmpty,
+           let verifyURL = URL(string: "https://www.rootz.so/api/files/verify-download") {
+            var verifyReq = makeBrowserRequest(url: verifyURL, referer: pageURLString, origin: "https://www.rootz.so")
+            verifyReq.httpMethod = "POST"
+            verifyReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            verifyReq.httpBody = try? JSONSerialization.data(withJSONObject: ["shortId": shortCode, "password": pwd])
+            if let (verifyData, _) = try? await performRequest(verifyReq),
+               let json = try? JSONSerialization.jsonObject(with: verifyData) as? [String: Any],
+               let tok = json["token"] as? String {
+                dlToken = tok
             }
-            directURL = json["direct"] as? String
+        }
+
+        var proxyURLString = "https://www.rootz.so/api/files/proxy-download/\(shortCode)"
+        if !dlToken.isEmpty {
+            let encoded = dlToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? dlToken
+            proxyURLString += "?download_token=\(encoded)"
+        }
+        if let proxyURL = URL(string: proxyURLString),
+           let (_, httpResp) = try? await performNoRedirectRequest(makeBrowserRequest(url: proxyURL, referer: pageURLString)),
+           let location = httpResp?.value(forHTTPHeaderField: "Location"), !location.isEmpty {
+            directURL = location
+            if fileName == item.fileName,
+               let comps = URLComponents(string: location),
+               let fn = comps.queryItems?.first(where: { $0.name == "filename" })?.value,
+               !fn.isEmpty {
+                fileName = htmlDecode(fn)
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -1263,71 +1148,42 @@ actor LinkResolverEngine {
         }
 
         await onProgress("Exchanging Send.now download token for direct stream…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from urllib.parse import unquote, urlparse
-        from curl_cffi import requests
-
-        code = sys.argv[1]
-        page_url = f"https://send.now/{code}"
-        s = requests.Session(impersonate="chrome")
-        r0 = s.get(page_url, timeout=15)
-        html = r0.text
-
-        rand_m = re.search(r'name="rand"\\s+value="([^"]*)"', html)
-        rand_val = rand_m.group(1) if rand_m else ""
-
-        sha_m = re.search(r'title="SHA-256:\\s*([a-fA-F0-9]{64})"', html)
-        sha256 = sha_m.group(1) if sha_m else None
-
-        name = None
-        m_modal = re.search(r'<h6 class="modal-title" id="qr">([^<]+)</h6>', html)
-        if m_modal:
-            name = m_modal.group(1).strip()
-
-        size_label = None
-        m_btn = re.search(r'id="downloadbtn"[^>]*>.*?Download\\s*\\[([^\\]]+)\\]', html, re.S)
-        if m_btn:
-            size_label = m_btn.group(1).strip()
-
-        r_dl = s.post(
-            r0.url,
-            data={
-                "op": "download2",
-                "id": code,
-                "rand": rand_val,
-                "referer": "",
-                "method_free": "",
-                "method_premium": ""
-            },
-            headers={"Referer": r0.url, "Origin": "https://send.now"},
-            allow_redirects=False,
-            timeout=15
-        )
-        direct = r_dl.headers.get("Location") or r_dl.headers.get("location")
-        if direct and not name:
-            name = unquote(urlparse(direct).path.split("/")[-1])
-
-        print(json.dumps({"name": name, "size_label": size_label, "sha256": sha256, "direct": direct}))
-        """
-
         var fileName = item.fileName
         var fallbackSize = item.sizeText
         var sha256Hash: String?
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [fileCode]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
+        if let pageURL = URL(string: "https://send.now/\(fileCode)"),
+           let (pageData, pageResp) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            let finalPageURL = pageResp.url ?? pageURL
+            let randVal = firstMatch(pattern: #"name="rand"\s+value="([^"]*)""#, in: html) ?? ""
+            sha256Hash = firstMatch(pattern: #"title="SHA-256:\s*([a-fA-F0-9]{64})""#, in: html)
+            if let modalName = firstMatch(pattern: #"<h6 class="modal-title" id="qr">([^<]+)</h6>"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !modalName.isEmpty {
+                fileName = htmlDecode(modalName)
             }
-            if let sz = json["size_label"] as? String, !sz.isEmpty {
+            if let sz = firstMatch(pattern: #"id="downloadbtn"[^>]*>[\s\S]*?Download\s*\[([^\]]+)\]"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !sz.isEmpty {
                 fallbackSize = sz
             }
-            sha256Hash = json["sha256"] as? String
-            directURL = json["direct"] as? String
+
+            var postReq = makeBrowserRequest(url: finalPageURL, referer: finalPageURL.absoluteString, origin: "https://send.now")
+            postReq.httpMethod = "POST"
+            postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            let encodedRand = randVal.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? randVal
+            postReq.httpBody = "op=download2&id=\(fileCode)&rand=\(encodedRand)&referer=&method_free=&method_premium=".data(using: .utf8)
+            if let (_, dlResp) = try? await performNoRedirectRequest(postReq),
+               let location = dlResp?.value(forHTTPHeaderField: "Location"), !location.isEmpty {
+                directURL = location
+                if fileName == item.fileName,
+                   let directParsed = URL(string: location),
+                   !directParsed.lastPathComponent.isEmpty {
+                    fileName = htmlDecode(directParsed.lastPathComponent)
+                }
+            }
         }
 
         if directURL == nil || directURL?.isEmpty == true {
@@ -1401,61 +1257,38 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Requesting signed storage URL from AkiraBox API…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from curl_cffi import requests
-
-        fid = sys.argv[1]
-        tok = sys.argv[2]
-        page_url = f"https://akirabox.to/{fid}/file"
-        s = requests.Session(impersonate="chrome")
-        r0 = s.get(page_url, timeout=15)
-        html = r0.text
-
-        name = None
-        m_og = re.search(r'<meta property="og:title" content="([^"]+)"', html)
-        if m_og:
-            name = m_og.group(1).strip()
-
-        size_bytes = None
-        m_sz = re.search(r'\\\\"size\\\\":(\\d+),\\\\"kind\\\\":\\\\"file\\\\"', html)
-        if m_sz:
-            size_bytes = int(m_sz.group(1))
-
-        r_dl = s.post(
-            f"https://akirabox.to/api/files/{fid}/download",
-            json={"captcha": tok},
-            headers={"Referer": page_url, "Origin": "https://akirabox.to"},
-            timeout=15
-        ).json()
-
-        print(json.dumps({
-            "name": name,
-            "size": size_bytes,
-            "direct": r_dl.get("url"),
-            "error": r_dl.get("error")
-        }))
-        """
-
+        let pageURLString = "https://akirabox.to/\(fileID)/file"
         var fileName = item.fileName
         var sizeBytes: Int64?
         var directURL: String?
         var apiError: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [fileID, turnstileToken]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let err = json["error"] as? String, !err.isEmpty {
-                apiError = err
+        if let pageURL = URL(string: pageURLString),
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let ogTitle = firstMatch(pattern: #"<meta property="og:title" content="([^"]+)""#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !ogTitle.isEmpty {
+                fileName = htmlDecode(ogTitle)
             }
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
-            }
-            if let sz = (json["size"] as? NSNumber)?.int64Value, sz > 0 {
+            if let szStr = firstMatch(pattern: #"\\"size\\":(\d+),\\"kind\\":\\"file\\""#, in: html),
+               let sz = Int64(szStr), sz > 0 {
                 sizeBytes = sz
             }
-            directURL = json["direct"] as? String
+        }
+
+        if let apiURL = URL(string: "https://akirabox.to/api/files/\(fileID)/download") {
+            var postReq = makeBrowserRequest(url: apiURL, referer: pageURLString, origin: "https://akirabox.to")
+            postReq.httpMethod = "POST"
+            postReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            postReq.httpBody = try? JSONSerialization.data(withJSONObject: ["captcha": turnstileToken])
+            if let (dlData, _) = try? await performRequest(postReq),
+               let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any] {
+                if let err = json["error"] as? String, !err.isEmpty {
+                    apiError = err
+                }
+                directURL = json["url"] as? String
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -1495,78 +1328,52 @@ actor LinkResolverEngine {
         )
 
         await onProgress("Exchanging KrakenFiles token for krakencloud.net CDN link…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from curl_cffi import requests
-
-        url = sys.argv[1]
-        tok = sys.argv[2]
-        s = requests.Session(impersonate="chrome")
-        r0 = s.get(url, timeout=15)
-        html = r0.text
-
-        name = None
-        m_name = re.search(r'<h5 class="file-name">([^<]+)</h5>', html)
-        if m_name:
-            name = m_name.group(1).strip()
-
-        size_label = None
-        m_sz = re.search(r'<div class="lead-text">File size</div>\\s*<div class="sub-text">([^<]+)</div>', html)
-        if m_sz:
-            size_label = m_sz.group(1).strip()
-
-        dl_tok_m = re.search(r'id="dl-token"[^>]*value="([^"]+)"|name="token"\\s+value="([^"]+)"', html)
-        dl_tok = (dl_tok_m.group(1) or dl_tok_m.group(2)) if dl_tok_m else ""
-
-        action_m = re.search(r'id="dl-form"[^>]*action="([^"]+)"|action="(/download/[^"]+)"', html)
-        action_path = (action_m.group(1) or action_m.group(2)) if action_m else ""
-
-        direct = None
-        if action_path and dl_tok:
-            post_data = {"token": dl_tok}
-            if tok:
-                post_data["cf-turnstile-response"] = tok
-            r_dl = s.post(
-                "https://krakenfiles.com" + action_path,
-                data=post_data,
-                headers={
-                    "Referer": url,
-                    "Origin": "https://krakenfiles.com",
-                    "X-Requested-With": "XMLHttpRequest",
-                    "Hash": action_path.split("/")[-1]
-                },
-                timeout=15
-            )
-            try:
-                j = r_dl.json()
-                direct = j.get("url")
-            except Exception:
-                pass
-
-        # Fallback to embedded krakencloud.net media source if present
-        if not direct:
-            m_src = re.search(r'<source\\s+src="(https?://[^"]*krakencloud\\.net/[^"]+)"', html)
-            if m_src:
-                direct = m_src.group(1)
-
-        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
-        """
-
         var fileName = item.fileName
         var fallbackSize = item.sizeText
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, turnstileToken ?? ""]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
+        if let pageURL = URL(string: cleanURL),
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let name = firstMatch(pattern: #"<h5 class="file-name">([^<]+)</h5>"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                fileName = htmlDecode(name)
             }
-            if let sz = json["size_label"] as? String, !sz.isEmpty {
+            if let sz = firstMatch(pattern: #"<div class="lead-text">File size</div>\s*<div class="sub-text">([^<]+)</div>"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !sz.isEmpty {
                 fallbackSize = sz
             }
-            directURL = json["direct"] as? String
+
+            let dlToken = firstMatch(pattern: #"id="dl-token"[^>]*value="([^"]+)""#, in: html)
+                ?? firstMatch(pattern: #"name="token"\s+value="([^"]+)""#, in: html)
+                ?? ""
+            let actionPath = firstMatch(pattern: #"id="dl-form"[^>]*action="([^"]+)""#, in: html)
+                ?? firstMatch(pattern: #"action="(/download/[^"]+)""#, in: html)
+                ?? ""
+
+            if !actionPath.isEmpty, !dlToken.isEmpty,
+               let actionURL = URL(string: "https://krakenfiles.com" + actionPath) {
+                var postReq = makeBrowserRequest(url: actionURL, referer: cleanURL, origin: "https://krakenfiles.com")
+                postReq.httpMethod = "POST"
+                postReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+                postReq.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                postReq.setValue(actionURL.lastPathComponent, forHTTPHeaderField: "Hash")
+                var formParts = ["token=\(dlToken.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? dlToken)"]
+                if let tok = turnstileToken, !tok.isEmpty {
+                    let encodedTok = tok.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? tok
+                    formParts.append("cf-turnstile-response=\(encodedTok)")
+                }
+                postReq.httpBody = formParts.joined(separator: "&").data(using: .utf8)
+                if let (dlData, _) = try? await performRequest(postReq),
+                   let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+                   let urlStr = json["url"] as? String, !urlStr.isEmpty {
+                    directURL = urlStr
+                }
+            }
+
+            if directURL == nil {
+                directURL = firstMatch(pattern: #"<source\s+src="(https?://[^"]*krakencloud\.net/[^"]+)""#, in: html)
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -1645,39 +1452,20 @@ actor LinkResolverEngine {
         let cleanURL = item.sourceURL.components(separatedBy: "#").first ?? item.sourceURL
         await onProgress("Checking MegaDB download page…")
 
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import json, re, sys
-        from curl_cffi import requests
-
-        url = sys.argv[1]
-        s = requests.Session(impersonate="chrome")
-        r = s.get(url, timeout=15)
-        html = r.text
-
-        name = None
-        m_title = re.search(r"<title>([^<]+)</title>", html, re.I)
-        if m_title:
-            name = m_title.group(1).replace(" - MegaDB", "").strip()
-
-        direct = None
-        m_pt = re.search(r'href="(https?://[^"]*megadb\\.net/[^"]*\\?pt=[^"]+)"', html)
-        if m_pt:
-            direct = m_pt.group(1)
-
-        print(json.dumps({"name": name, "direct": direct}))
-        """
-
         var fileName = item.fileName
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty, !n.lowercased().contains("404") {
-                fileName = htmlDecode(n)
+        if let pageURL = URL(string: cleanURL),
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let title = firstMatch(pattern: "<title>([^<]+)</title>", in: html)?
+                .replacingOccurrences(of: " - MegaDB", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty,
+               !title.lowercased().contains("404") {
+                fileName = htmlDecode(title)
             }
-            directURL = json["direct"] as? String
+            directURL = firstMatch(pattern: #"href="(https?://[^"]*megadb\.net/[^"]*\?pt=[^"]+)""#, in: html)
         }
 
         if directURL == nil || directURL?.isEmpty == true {
@@ -1736,77 +1524,37 @@ actor LinkResolverEngine {
             ])
         }
 
-        await onProgress("Solving Workupload security challenge & querying API…")
-        let pythonPath = Self.resolvePython3Path()
-        let pyScript = """
-        import hashlib, json, re, sys
-        from curl_cffi import requests
-
-        url = sys.argv[1]
-        file_id = sys.argv[2]
-        s = requests.Session(impersonate="chrome")
-
-        try:
-            r_puz = s.get("https://workupload.com/puzzle", headers={"Referer": url}, timeout=15)
-            if r_puz.status_code == 200:
-                puz_data = r_puz.json().get("data", {})
-                prefix = puz_data.get("puzzle", "")
-                max_range = puz_data.get("range", 10000)
-                targets = set(puz_data.get("find", []))
-                sols = []
-                for i in range(max_range):
-                    if hashlib.sha256((prefix + str(i)).encode("utf-8")).hexdigest() in targets:
-                        sols.append(str(i))
-                        if len(sols) == len(targets):
-                            break
-                if sols:
-                    s.post("https://workupload.com/captcha", data={"captcha": " ".join(sols) + " "}, headers={"Referer": url}, timeout=15)
-        except Exception:
-            pass
-
-        name = None
-        size_label = None
-        try:
-            r_page = s.get(url, timeout=15)
-            m_title = re.search(r"<title>(.*?)</title>", r_page.text, re.I)
-            if m_title:
-                t = m_title.group(1).replace(" - workupload", "").strip()
-                if "are you a human" not in t.lower() and "file not found" not in t.lower():
-                    name = t
-            m_sz = re.search(r'class="[^"]*filesize[^"]*"[^>]*>(.*?)<', r_page.text, re.I)
-            if m_sz:
-                size_label = m_sz.group(1).strip()
-        except Exception:
-            pass
-
-        direct = None
-        try:
-            api_url = f"https://workupload.com/api/file/getDownloadServer/{file_id}"
-            r_dl = s.get(api_url, headers={"Referer": url}, timeout=15)
-            if r_dl.status_code == 200:
-                j = r_dl.json()
-                if j.get("success") and j.get("data"):
-                    direct = j["data"].get("url")
-        except Exception:
-            pass
-
-        print(json.dumps({"name": name, "size_label": size_label, "direct": direct}))
-        """
-
+        await onProgress("Querying Workupload API…")
         var fileName = item.fileName
         var fallbackSize = item.sizeText
         var directURL: String?
 
-        if FileManager.default.isExecutableFile(atPath: pythonPath),
-           let outData = try? await runPythonScript(pythonPath: pythonPath, code: pyScript, args: [cleanURL, fileID]),
-           let json = try? JSONSerialization.jsonObject(with: outData) as? [String: Any] {
-            if let n = json["name"] as? String, !n.isEmpty {
-                fileName = htmlDecode(n)
+        if let pageURL = URL(string: cleanURL),
+           let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
+           let html = String(data: pageData, encoding: .utf8) {
+            if let title = firstMatch(pattern: "<title>(.*?)</title>", in: html)?
+                .replacingOccurrences(of: " - workupload", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !title.isEmpty,
+               !title.lowercased().contains("are you a human"),
+               !title.lowercased().contains("file not found") {
+                fileName = htmlDecode(title)
             }
-            if let sz = json["size_label"] as? String, !sz.isEmpty {
+            if let sz = firstMatch(pattern: #"class="[^"]*filesize[^"]*"[^>]*>(.*?)<"#, in: html)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !sz.isEmpty {
                 fallbackSize = sz
             }
-            directURL = json["direct"] as? String
+        }
+
+        if let apiURL = URL(string: "https://workupload.com/api/file/getDownloadServer/\(fileID)"),
+           let (dlData, dlResp) = try? await performRequest(makeBrowserRequest(url: apiURL, referer: cleanURL)),
+           (dlResp as? HTTPURLResponse)?.statusCode == 200,
+           let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+           json["success"] as? Bool == true,
+           let dataDict = json["data"] as? [String: Any],
+           let urlStr = dataDict["url"] as? String, !urlStr.isEmpty {
+            directURL = urlStr
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {
@@ -2472,35 +2220,6 @@ actor LinkResolverEngine {
 
         await onProgress("Probing FileKeeper CDN for byte-range & size…")
         return [await buildProbedItem(item: item, directURL: finalDirect, referer: cleanURL, maxThreads: 4)]
-    }
-
-    private static func resolvePython3Path() -> String {
-        let candidates = [
-            "/opt/homebrew/bin/python3",
-            "/usr/local/bin/python3",
-            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
-            "/usr/bin/python3"
-        ]
-        for path in candidates where FileManager.default.isExecutableFile(atPath: path) {
-            return path
-        }
-        return "/usr/bin/python3"
-    }
-
-    private func runPythonScript(pythonPath: String, code: String, args: [String]) async throws -> Data {
-        try await Task.detached(priority: .userInitiated) {
-            let proc = Process()
-            proc.executableURL = URL(fileURLWithPath: pythonPath)
-            proc.arguments = ["-c", code] + args
-            let outPipe = Pipe()
-            proc.standardOutput = outPipe
-            proc.standardError = FileHandle.nullDevice
-            try proc.run()
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            try? outPipe.fileHandleForReading.close()
-            proc.waitUntilExit()
-            return data
-        }.value
     }
 
     // MARK: - Probe Direct URL Headers (Accept-Ranges & Content-Length)
