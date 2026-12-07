@@ -8,6 +8,7 @@ extension Notification.Name {
     static let removeSelected = Notification.Name("DownloadsRemoveSelected")
     static let focusLinkField = Notification.Name("DownloadsFocusLinkField")
     static let downloadSelected = Notification.Name("DownloadsDownloadSelected")
+    static let downloadAllReady = Notification.Name("DownloadsDownloadAllReady")
     static let togglePauseSelected = Notification.Name("DownloadsTogglePauseSelected")
     static let refreshSelected = Notification.Name("DownloadsRefreshSelected")
     static let copyDirectLinks = Notification.Name("DownloadsCopyDirectLinks")
@@ -21,6 +22,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
         DockAndNotificationManager.shared.setup()
+        if AppSettings.shared.enableClickNLoad {
+            ClickNLoadServer.shared.start()
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -31,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ClickNLoadServer.shared.stop()
         Aria2DownloadManager.shared.shutdownDaemonSync()
     }
 
@@ -101,6 +106,11 @@ struct DownloadsApp: App {
                 }
                 .keyboardShortcut("d", modifiers: [.command])
 
+                Button("Download All Ready") {
+                    NotificationCenter.default.post(name: .downloadAllReady, object: nil)
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 Button("Pause / Resume Selected") {
                     NotificationCenter.default.post(name: .togglePauseSelected, object: nil)
                 }
@@ -125,6 +135,10 @@ struct DownloadsApp: App {
                 }
                 .keyboardShortcut("i", modifiers: [.command, .option])
             }
+        }
+
+        Settings {
+            SettingsView()
         }
     }
 }

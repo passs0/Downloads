@@ -55,6 +55,11 @@ actor Aria2DownloadManager {
             ])
         }
 
+        let savedConcurrent = UserDefaults.standard.integer(forKey: "maxConcurrentDownloads")
+        let maxConcurrent = (1...10).contains(savedConcurrent) ? savedConcurrent : 5
+        let savedLimitMB = UserDefaults.standard.integer(forKey: "speedLimitMBs")
+        let speedLimitArg = savedLimitMB > 0 ? "\(savedLimitMB)M" : "0"
+
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
         proc.arguments = [
@@ -66,7 +71,8 @@ actor Aria2DownloadManager {
             "--continue=true",
             "--auto-file-renaming=false",
             "--allow-overwrite=true",
-            "--max-concurrent-downloads=5",
+            "--max-concurrent-downloads=\(maxConcurrent)",
+            "--max-overall-download-limit=\(speedLimitArg)",
             "--quiet=true"
         ]
         proc.standardOutput = FileHandle.nullDevice
@@ -180,6 +186,15 @@ actor Aria2DownloadManager {
         }
         _ = try? await callRPC(method: "aria2.forceRemove", params: [gid])
         _ = try? await callRPC(method: "aria2.removeDownloadResult", params: [gid])
+    }
+
+    func applyGlobalOptions(maxConcurrent: Int, speedLimitMBs: Int) async {
+        let clamped = min(max(maxConcurrent, 1), 10)
+        let limitStr = speedLimitMBs > 0 ? "\(speedLimitMBs)M" : "0"
+        _ = try? await callRPC(method: "aria2.changeGlobalOption", params: [[
+            "max-concurrent-downloads": "\(clamped)",
+            "max-overall-download-limit": limitStr
+        ]])
     }
 
     func queryStatus(gid: String) async throws -> Aria2TaskStatus {

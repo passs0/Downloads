@@ -1156,6 +1156,7 @@ final class ResolverViewModel: ObservableObject {
                                 fileName: completedSnapshot.fileName,
                                 sizeText: completedSnapshot.sizeText
                             )
+                            await self?.handlePostDownloadTasks(item: completedSnapshot, localPath: path)
                         }
                     case "error":
                         let msg = info.errorMessage ?? "aria2c download error"
@@ -1190,6 +1191,29 @@ final class ResolverViewModel: ObservableObject {
         DockAndNotificationManager.shared.updateDockProgress(activeDownloads: activePairs, hasStarting: hasStarting)
     }
 
+    private func handlePostDownloadTasks(item: ResolvedFileItem, localPath: String) async {
+        if AppSettings.shared.verifyChecksums, let expected = item.md5Hash, !expected.isEmpty {
+            updateItem(id: item.id) { $0.checksumStatus = .verifying }
+            let status = await PostDownloadManager.shared.verifyChecksum(filePath: localPath, expected: expected)
+            updateItem(id: item.id) { $0.checksumStatus = status }
+            if case .mismatch = status {
+                showToast("Checksum mismatch for \(item.fileName)")
+            }
+        }
+
+        if AppSettings.shared.autoExtractArchives {
+            if let outcome = await PostDownloadManager.shared.extractIfReady(
+                completedItem: item,
+                localPath: localPath,
+                allItems: items,
+                password: AppSettings.shared.archivePassword,
+                trashAfterExtract: AppSettings.shared.trashArchivesAfterExtract
+            ) {
+                showToast(outcome.message)
+            }
+        }
+    }
+
     // MARK: - Clipboard & Notifications
 
     func removeSelectedItems() {
@@ -1214,6 +1238,24 @@ final class ResolverViewModel: ObservableObject {
                 break
             }
         }
+    }
+
+    func downloadAllReadyItems() {
+        let ready = groupedRows.map(\.primary).filter {
+            $0.status.isResolved && ($0.downloadState == .idle || $0.downloadState.isPaused)
+        }
+        guard !ready.isEmpty else {
+            showToast("No ready downloads in queue")
+            return
+        }
+        for item in ready {
+            if item.downloadState.isPaused {
+                resumeDownload(for: item)
+            } else {
+                startDownload(for: item)
+            }
+        }
+        showToast("Started \(ready.count) download\(ready.count == 1 ? "" : "s")")
     }
 
     func togglePauseSelectedItems() {
@@ -1385,6 +1427,18 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .downloadSelected)) { _ in
                 vm.downloadSelectedItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .downloadAllReady)) { _ in
+                vm.downloadAllReadyItems()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .clickNLoadURLs)) { note in
+                if let urls = note.object as? [String], !urls.isEmpty {
+                    vm.addAndResolveURLs(
+                        from: urls.joined(separator: "\n"),
+                        password: vm.passwordInput.isEmpty ? nil : vm.passwordInput
+                    )
+                    vm.showToast("Added \(urls.count) Click'n'Load link\(urls.count == 1 ? "" : "s")")
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: .togglePauseSelected)) { _ in
                 vm.togglePauseSelectedItems()
@@ -2599,7 +2653,13 @@ private struct FileDetailInspectorView: View {
                             )
                             InspectorInfoRow(label: "Folder", value: vm.downloadDirectory.lastPathComponent)
                             if let md5 = item.md5Hash {
-                                InspectorInfoRow(label: "Checksum", value: md5)
+                                let labelSuffix: String = switch item.checksumStatus {
+                                case .verifying: " (Verifying…)"
+                                case .verified: " ✓ Verified"
+                                case .mismatch(_, let actual): " ✕ Mismatch (\(actual.prefix(8)))"
+                                case nil: ""
+                                }
+                                InspectorInfoRow(label: "Checksum", value: md5 + labelSuffix)
                             }
                             InspectorInfoRow(label: "Direct URL", value: item.directURL, lineLimit: 2)
                             InspectorInfoRow(label: "Source", value: item.sourceURL, lineLimit: 2)

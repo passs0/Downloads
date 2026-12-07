@@ -416,6 +416,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
     var md5Hash: String?
     var refererURL: String?
     var megaKey: String?
+    var checksumStatus: ChecksumStatus?
     var resumability: ResumabilityCapability
     var archiveEntries: [ArchiveEntry]
     var status: ResolutionStatus
@@ -435,6 +436,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         md5Hash: String? = nil,
         refererURL: String? = nil,
         megaKey: String? = nil,
+        checksumStatus: ChecksumStatus? = nil,
         resumability: ResumabilityCapability = .unknown,
         archiveEntries: [ArchiveEntry] = [],
         status: ResolutionStatus = .queued,
@@ -453,6 +455,7 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         self.md5Hash = md5Hash
         self.refererURL = refererURL
         self.megaKey = megaKey
+        self.checksumStatus = checksumStatus
         self.resumability = resumability
         self.archiveEntries = archiveEntries
         self.status = status
