@@ -1705,17 +1705,16 @@ private struct AddLinkBarView: View {
                     vm.showPasswordField.toggle()
                 } label: {
                     Image(systemName: vm.showPasswordField ? "key.fill" : "key")
+                        .font(.system(size: 13))
                         .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
+                        .frame(width: 24, height: 24)
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.plain)
                 .help("Optional password for protected Gofile folders")
                 .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
 
-                Button {
+                Button("Resolve") {
                     submitURL()
-                } label: {
-                    Label("Resolve", systemImage: "arrow.down.forward.circle.fill")
-                        .font(.system(size: 13, weight: .medium))
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1742,36 +1741,36 @@ private struct AddLinkBarView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(.secondary)
                     Text("Clipboard: \(count) \(count == 1 ? "link" : "links") (\(hosts.joined(separator: ", ")))")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer()
-                    Button(count == 1 ? "Add & Resolve" : "Add \(count) & Resolve") {
+                    Button(count == 1 ? "Add" : "Add \(count)") {
                         vm.acceptDetectedClipboardURLs()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     Button {
                         vm.dismissDetectedClipboardURLs()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
                     .help("Dismiss clipboard suggestion")
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .padding(.vertical, 5)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 9)
-        .background(.ultraThinMaterial)
+        .padding(.vertical, 7)
+        .background(.bar)
         .onReceive(NotificationCenter.default.publisher(for: .focusLinkField)) { _ in
             isFocused = true
         }
@@ -1987,6 +1986,7 @@ private struct ResolvedFileRowView: View {
     let mirrors: [ResolvedFileItem]
     let groupKey: String
     @ObservedObject var vm: ResolverViewModel
+    @State private var isHovered = false
 
     private var isDone: Bool { item.downloadState.isCompleted }
     private var isExpanded: Bool { vm.isGroupExpanded(groupKey) }
@@ -2001,22 +2001,11 @@ private struct ResolvedFileRowView: View {
                     .opacity(isDone ? 0.55 : 1.0)
 
                 VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 6) {
-                        Text(item.fileName)
-                            .font(.system(size: 13, weight: isDone ? .regular : .medium))
-                            .foregroundStyle(isDone ? .secondary : .primary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-
-                        if item.status.isResolved && !item.resumability.isResumable {
-                            Text("Single-Stream")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.orange)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1)
-                                .background(Color.orange.opacity(0.12), in: Capsule())
-                        }
-                    }
+                    Text(item.fileName)
+                        .font(.system(size: 13, weight: isDone ? .regular : .medium))
+                        .foregroundStyle(isDone ? .secondary : .primary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
 
                     switch item.status {
                     case .queued:
@@ -2106,6 +2095,9 @@ private struct ResolvedFileRowView: View {
         .padding(.vertical, 5)
         .frame(minHeight: 44, alignment: .center)
         .fixedSize(horizontal: false, vertical: true)
+        .onHover { hovering in
+            isHovered = hovering
+        }
     }
 
     @ViewBuilder
@@ -2117,10 +2109,11 @@ private struct ResolvedFileRowView: View {
                     Button {
                         vm.startDownload(for: item)
                     } label: {
-                        Label("Download", systemImage: "arrow.down.circle.fill")
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 17))
+                            .foregroundStyle(isHovered ? .primary : .secondary)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .help("Download (\(item.effectiveThreads)× threads)")
 
                 case .starting:
@@ -2238,6 +2231,7 @@ private struct ResolvedFileRowView: View {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
+                        .opacity(isHovered ? 1 : 0)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
