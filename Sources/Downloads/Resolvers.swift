@@ -622,6 +622,15 @@ actor LinkResolverEngine {
             }
         }
 
+        if directURL == nil || directURL?.isEmpty == true || directURL == cleanURL {
+            await onProgress("Bypassing Buzzheavier challenge in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveBuzzheavierPage(pageURL: cleanURL)
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = wkResult.fileName
+            }
+        }
+
         guard let finalDirect = directURL, !finalDirect.isEmpty, finalDirect != cleanURL else {
             throw NSError(domain: "Buzzheavier", code: 500, userInfo: [
                 NSLocalizedDescriptionKey: "Buzzheavier did not return an HX-Redirect direct link."
@@ -755,6 +764,15 @@ actor LinkResolverEngine {
                    let urlStr = json["download_url"] as? String, !urlStr.isEmpty {
                     directURL = urlStr
                 }
+            }
+        }
+
+        if directURL == nil || directURL?.isEmpty == true {
+            await onProgress("Bypassing MediaFire challenge in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveQiwiOrMegaDBPage(pageURL: cleanURL, hostName: "MediaFire")
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = wkResult.fileName
             }
         }
 
@@ -1373,6 +1391,15 @@ actor LinkResolverEngine {
 
             if directURL == nil {
                 directURL = firstMatch(pattern: #"<source\s+src="(https?://[^"]*krakencloud\.net/[^"]+)""#, in: html)
+            }
+        }
+
+        if directURL == nil || directURL?.isEmpty == true {
+            await onProgress("Bypassing KrakenFiles challenge in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveQiwiOrMegaDBPage(pageURL: cleanURL, hostName: "KrakenFiles")
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = wkResult.fileName
             }
         }
 

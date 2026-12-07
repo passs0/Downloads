@@ -281,8 +281,12 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         let checkJS = """
         (function() {
             var title = document.title || "";
-            var spyder = document.querySelector("a[href*='spyderrock.com'], a[href*='?pt='], a.btn-dow[href], a[download][href]");
-            var dl = spyder ? (spyder.href || "") : "";
+            var spyder = document.querySelector("a[href*='spyderrock.com'], a[href*='?pt='], a.btn-dow[href], a[download][href], a#downloadButton[href], a[href*='download'][href*='mediafire.com'], video source[src*='krakencloud.net']");
+            var dl = spyder ? (spyder.href || spyder.src || "") : "";
+            if (!dl) {
+                var scram = document.querySelector("[data-scrambled-url]");
+                if (scram) { try { dl = atob(scram.getAttribute("data-scrambled-url") || ""); } catch(e) {} }
+            }
             var h1 = document.querySelector("h1, .page_MainHeading__32_22, .file-name");
             var nameText = h1 ? (h1.innerText || "") : title;
             var box = Array.from(document.querySelectorAll("div")).find(e => {
@@ -340,6 +344,57 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
 
         throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
             NSLocalizedDescriptionKey: "Timed out waiting for \(hostName) challenge to complete."
+        ])
+    }
+
+    /// Loads a Buzzheavier page in WebKit (passing Cloudflare if needed) and fetches the HX-Redirect direct link.
+    func solveBuzzheavierPage(pageURL: String) async throws -> (directURL: String, fileName: String) {
+        await acquireLock()
+        defer { releaseLock() }
+        try Task.checkCancellation()
+
+        currentActivity = "Solving Buzzheavier challenge…"
+        showSolverWindow(title: "Verifying Buzzheavier Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.load(URLRequest(url: url))
+
+        let checkJS = """
+        (function() {
+            var title = document.title || "";
+            var hx = document.querySelector("[hx-get*='/download']");
+            var dlPath = hx ? hx.getAttribute("hx-get") : (location.pathname.replace(/\\/+$/, "") + "/download");
+            var ready = !title.toLowerCase().includes("just a moment") && (hx !== null || document.body.innerText.length > 80);
+            if (ready && !window.__bhFetching) {
+                window.__bhFetching = true;
+                fetch(dlPath, {
+                    headers: { "HX-Request": "true", "HX-Current-URL": location.href }
+                }).then(r => {
+                    window.__bhDirect = r.headers.get("HX-Redirect") || r.headers.get("hx-redirect") || "";
+                }).catch(() => { window.__bhFetching = false; });
+            }
+            return JSON.stringify({ title: title, direct: window.__bhDirect || "" });
+        })()
+        """
+
+        for _ in 1...25 {
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            if userCancelledChallenge { throw CancellationError() }
+            guard let info = await evalJSON(checkJS) else { continue }
+            let direct = (info["direct"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !direct.isEmpty, direct.hasPrefix("http") {
+                let title = (info["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleanName = (!title.isEmpty && !title.lowercased().contains("just a moment"))
+                    ? title
+                    : ResolvedFileItem.inferFilename(from: direct)
+                return (directURL: direct, fileName: cleanName)
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for Buzzheavier challenge to complete."
         ])
     }
 
