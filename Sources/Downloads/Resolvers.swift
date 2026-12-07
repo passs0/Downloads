@@ -1627,14 +1627,15 @@ actor LinkResolverEngine {
         var identifier = ""
         var targetFile: String?
 
-        if let first = pathParts.first?.lowercased(), first == "details" || first == "download" {
+        if let first = pathParts.first?.lowercased(),
+           first == "details" || first == "download" || first == "stream" || first == "embed" {
             guard pathParts.count >= 2 else {
                 throw NSError(domain: "InternetArchive", code: 400, userInfo: [
                     NSLocalizedDescriptionKey: "Internet Archive URL must contain an item identifier (e.g. archive.org/details/<id>)."
                 ])
             }
             identifier = pathParts[1]
-            if pathParts.count > 2 {
+            if pathParts.count > 2, first != "stream" && first != "embed" {
                 targetFile = pathParts[2...].joined(separator: "/")
             }
         } else if let itemsIdx = pathParts.firstIndex(of: "items"), itemsIdx + 1 < pathParts.count {
@@ -1652,6 +1653,28 @@ actor LinkResolverEngine {
             ])
         }
 
+        // Fast path: if URL already points directly to a specific file (/download/<id>/<file> or /items/<id>/<file>)
+        if let target = targetFile, !target.isEmpty,
+           pathParts.first?.lowercased() == "download" || pathParts.contains("items") {
+            await onProgress("Probing Internet Archive CDN for byte-range & size…")
+            let probe = await probeDirectURLHeaders(urlString: cleanURL)
+            if probe.contentLength != nil || probe.fileName != nil {
+                let decodedName = (URL(string: cleanURL)?.lastPathComponent.removingPercentEncoding)
+                    ?? (target.removingPercentEncoding ?? target)
+                var resolved = item
+                resolved.fileName = probe.fileName ?? decodedName
+                resolved.sizeBytes = probe.contentLength
+                resolved.sizeText = probe.contentLength.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "—"
+                resolved.directURL = cleanURL
+                resolved.refererURL = "https://archive.org/details/\(identifier)"
+                resolved.resumability = probe.acceptsRanges
+                    ? .resumable(maxThreads: 16)
+                    : .singleStreamOnly(reason: "Server did not advertise Accept-Ranges: bytes.")
+                resolved.status = .resolved
+                return [resolved]
+            }
+        }
+
         await onProgress("Fetching Internet Archive metadata (\(identifier))…")
         guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else {
             throw URLError(.badURL)
@@ -1659,7 +1682,7 @@ actor LinkResolverEngine {
 
         var metaReq = URLRequest(url: metaURL)
         metaReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
-        metaReq.timeoutInterval = 15
+        metaReq.timeoutInterval = 30
 
         let (data, _) = try await performRequest(metaReq)
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {

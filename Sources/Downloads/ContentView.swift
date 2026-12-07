@@ -348,17 +348,20 @@ final class ResolverViewModel: ObservableObject {
     }
 
     func pasteAndResolveFromClipboard() {
-        guard let str = NSPasteboard.general.string(forType: .string), !str.isEmpty else {
-            showToast("Clipboard does not contain any text")
+        let extracted = Self.extractClipboardURLs(from: NSPasteboard.general, supportedOnly: false)
+        if !extracted.urls.isEmpty {
+            let joined = extracted.urls.joined(separator: "\n")
+            addAndResolveURLs(from: joined, password: passwordInput.isEmpty ? nil : passwordInput)
+            dismissedClipboardText = extracted.fingerprint
+            detectedClipboardURLs = []
             return
         }
-        let hasHTTP = str.contains("http://") || str.contains("https://")
-        if hasHTTP {
-            addAndResolveURLs(from: str, password: passwordInput.isEmpty ? nil : passwordInput)
-            dismissedClipboardText = str.trimmingCharacters(in: .whitespacesAndNewlines)
-            detectedClipboardURLs = []
-        } else {
+
+        if let str = NSPasteboard.general.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !str.isEmpty {
             urlInput = str
+        } else {
+            showToast("Clipboard does not contain any text or links")
         }
     }
 
@@ -393,43 +396,94 @@ final class ResolverViewModel: ObservableObject {
     }
 
     private static let linkDetector: NSDataDetector? = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    private static let hrefRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"href\s*=\s*["'](https?://[^"']+)["']"#,
+        options: [.caseInsensitive]
+    )
+
+    private static func extractClipboardURLs(
+        from pb: NSPasteboard,
+        supportedOnly: Bool
+    ) -> (urls: [String], fingerprint: String) {
+        var candidates: [String] = []
+        var seen = Set<String>()
+
+        func appendCandidate(_ rawURL: String) {
+            let decoded = rawURL
+                .replacingOccurrences(of: "&amp;", with: "&")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard decoded.hasPrefix("http://") || decoded.hasPrefix("https://") else { return }
+            if supportedOnly && SupportedHost.detect(from: decoded) == .unknown { return }
+            if seen.insert(decoded).inserted {
+                candidates.append(decoded)
+            }
+        }
+
+        // 1. Direct URL pasteboard item (e.g., dragged/copied bookmark or link)
+        if let urlStr = pb.string(forType: .URL) {
+            appendCandidate(urlStr)
+        }
+
+        // 2. HTML hyperlinks (<a href="...">text</a> copied from browsers/apps)
+        if let htmlStr = pb.string(forType: .html) ?? pb.data(forType: .html).flatMap({ String(data: $0, encoding: .utf8) }),
+           let regex = hrefRegex {
+            let range = NSRange(htmlStr.startIndex..<htmlStr.endIndex, in: htmlStr)
+            for match in regex.matches(in: htmlStr, options: [], range: range) {
+                if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: htmlStr) {
+                    appendCandidate(String(htmlStr[r]))
+                }
+            }
+        }
+
+        // 3. RTF hyperlinks (NSAttributedString .link attribute from Notes, Mail, TextEdit, etc.)
+        if let rtfData = pb.data(forType: .rtf),
+           let attr = try? NSAttributedString(
+            data: rtfData,
+            options: [.documentType: NSAttributedString.DocumentType.rtf],
+            documentAttributes: nil
+           ) {
+            let fullRange = NSRange(location: 0, length: attr.length)
+            attr.enumerateAttribute(.link, in: fullRange, options: []) { value, _, _ in
+                if let url = value as? URL {
+                    appendCandidate(url.absoluteString)
+                } else if let str = value as? String {
+                    appendCandidate(str)
+                }
+            }
+        }
+
+        // 4. Plain text URLs (raw URLs, Markdown, prose)
+        if let raw = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty,
+           let detector = linkDetector {
+            let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
+            for match in detector.matches(in: raw, options: [], range: range) {
+                if let url = match.url?.absoluteString {
+                    appendCandidate(url)
+                }
+            }
+        }
+
+        let fingerprint = candidates.joined(separator: "\n")
+        return (candidates, fingerprint)
+    }
 
     private func checkClipboardForLinks(force: Bool) {
         let currentCount = NSPasteboard.general.changeCount
         guard force || currentCount != lastPasteboardChangeCount else { return }
         lastPasteboardChangeCount = currentCount
 
-        guard let raw = NSPasteboard.general.string(forType: .string)?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else {
-            return
-        }
-
-        if raw == dismissedClipboardText {
-            return
-        }
+        let result = Self.extractClipboardURLs(from: NSPasteboard.general, supportedOnly: true)
+        guard !result.urls.isEmpty else { return }
+        if result.fingerprint == dismissedClipboardText { return }
 
         let existing = Set(items.map(\.sourceURL)).union(detectedClipboardURLs)
-        var seen = Set<String>()
-        var extracted: [String] = []
+        let newlyDetected = result.urls.filter { !existing.contains($0) }
 
-        if let detector = Self.linkDetector {
-            let range = NSRange(raw.startIndex..<raw.endIndex, in: raw)
-            for match in detector.matches(in: raw, options: [], range: range) {
-                if let url = match.url?.absoluteString,
-                   (url.hasPrefix("http://") || url.hasPrefix("https://")),
-                   SupportedHost.detect(from: url) != .unknown,
-                   !existing.contains(url),
-                   seen.insert(url).inserted {
-                    extracted.append(url)
-                }
-            }
-        }
-
-        if !extracted.isEmpty {
-            clipboardRawText = raw
+        if !newlyDetected.isEmpty {
+            clipboardRawText = result.fingerprint
             withAnimation(.easeInOut(duration: 0.2)) {
-                detectedClipboardURLs.append(contentsOf: extracted)
+                detectedClipboardURLs.append(contentsOf: newlyDetected)
             }
         }
     }
