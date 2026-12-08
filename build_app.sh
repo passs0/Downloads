@@ -11,6 +11,7 @@ mkdir -p "$APP_DIR/Contents/Resources"
 
 ARCH=$(uname -m)
 swiftc -Osize \
+    -whole-module-optimization \
     -Xlinker -dead_strip \
     -target "${ARCH}-apple-macos14.0" \
     Sources/Downloads/*.swift \
@@ -46,9 +47,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.5.2</string>
+    <string>1.5.3</string>
     <key>CFBundleVersion</key>
-    <string>1.5.2</string>
+    <string>1.5.3</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
@@ -86,6 +87,7 @@ if [ -d "assets/Downloads.icon" ]; then
             --platform macosx \
             --minimum-deployment-target 14.0 \
             --app-icon Downloads \
+            --compress-pngs \
             --enable-on-demand-resources NO \
             --development-region en \
             --target-device mac \

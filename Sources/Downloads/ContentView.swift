@@ -1100,9 +1100,16 @@ final class ResolverViewModel: ObservableObject {
     private func startProgressPollingLoop() {
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self else { break }
-                await self.pollActiveDownloads()
+                let hasActive = self.items.contains {
+                    if case .downloading = $0.downloadState { return true }
+                    return false
+                }
+                let sleepNs: UInt64 = hasActive ? 500_000_000 : 3_000_000_000
+                try? await Task.sleep(nanoseconds: sleepNs)
+                if hasActive {
+                    await self.pollActiveDownloads()
+                }
             }
         }
     }
@@ -1690,6 +1697,7 @@ private struct AddLinkBarView: View {
                                 .foregroundStyle(.tertiary)
                         }
                         .buttonStyle(.plain)
+                        .help("Clear link")
                         .accessibilityLabel("Clear link")
                     }
                 }
@@ -1794,7 +1802,27 @@ private struct MainListAreaView: View {
     var body: some View {
         if vm.filteredItems.isEmpty {
             Group {
-                if #available(macOS 14.0, *) {
+                if !vm.items.isEmpty {
+                    if !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        if #available(macOS 14.0, *) {
+                            ContentUnavailableView.search(text: vm.searchText)
+                        } else {
+                            VStack(spacing: 8) {
+                                Label("No Matching Links", systemImage: "magnifyingglass")
+                                    .font(.title3)
+                                Text("No items match \"\(vm.searchText)\".")
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    } else {
+                        if #available(macOS 14.0, *) {
+                            ContentUnavailableView("No Links in Selection", systemImage: "tray", description: Text("Try selecting All Links in the sidebar."))
+                        } else {
+                            Text("No links in this view.")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } else if #available(macOS 14.0, *) {
                     ContentUnavailableView {
                         Label("No Links Added", systemImage: "link")
                     } description: {
@@ -2236,6 +2264,8 @@ private struct ResolvedFileRowView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(width: 20, height: 20)
+                .help("More Actions")
+                .accessibilityLabel("More Actions")
             } else if item.status.isFailed {
                 Button("Retry") {
                     vm.retryItem(item)
