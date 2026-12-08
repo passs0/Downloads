@@ -173,8 +173,10 @@ final class ClickNLoadServer {
         return result
     }
 
+    private nonisolated static let hexKeyRegex = try? NSRegularExpression(pattern: #"([0-9a-fA-F]{32})"#)
+
     private nonisolated static func decryptCNL2(jk: String, crypted: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #"([0-9a-fA-F]{32})"#) else { return nil }
+        guard let regex = hexKeyRegex else { return nil }
         let range = NSRange(jk.startIndex..<jk.endIndex, in: jk)
         guard let match = regex.firstMatch(in: jk, range: range),
               let hexRange = Range(match.range(at: 1), in: jk) else {

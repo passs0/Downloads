@@ -163,21 +163,20 @@ actor PostDownloadManager {
         }
     }
 
+    private static let multiPartRegexes: [NSRegularExpression] = [
+        #"^(.+?)\.part\d+\.rar$"#,
+        #"^(.+?)\.7z\.\d{3}$"#,
+        #"^(.+?)\.zip\.\d{3}$"#,
+        #"^(.+?)\.r\d{2}$"#
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
     private static func multiPartPrefix(for lowerFileName: String) -> String? {
-        let patterns = [
-            #"^(.+?)\.part\d+\.rar$"#,
-            #"^(.+?)\.7z\.\d{3}$"#,
-            #"^(.+?)\.zip\.\d{3}$"#,
-            #"^(.+?)\.r\d{2}$"#
-        ]
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-                let range = NSRange(lowerFileName.startIndex..<lowerFileName.endIndex, in: lowerFileName)
-                if let match = regex.firstMatch(in: lowerFileName, range: range),
-                   match.numberOfRanges > 1,
-                   let r = Range(match.range(at: 1), in: lowerFileName) {
-                    return String(lowerFileName[r])
-                }
+        let range = NSRange(lowerFileName.startIndex..<lowerFileName.endIndex, in: lowerFileName)
+        for regex in multiPartRegexes {
+            if let match = regex.firstMatch(in: lowerFileName, range: range),
+               match.numberOfRanges > 1,
+               let r = Range(match.range(at: 1), in: lowerFileName) {
+                return String(lowerFileName[r])
             }
         }
         return nil

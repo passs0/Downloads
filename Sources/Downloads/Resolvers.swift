@@ -1959,6 +1959,7 @@ actor LinkResolverEngine {
         cfg.httpShouldSetCookies = true
         cfg.httpCookieStorage = HTTPCookieStorage()
         let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
 
         var getReq = URLRequest(url: pageURL)
         getReq.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
@@ -2188,6 +2189,7 @@ actor LinkResolverEngine {
         cfg.httpShouldSetCookies = true
         cfg.httpCookieStorage = HTTPCookieStorage()
         let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
 
         var req1 = URLRequest(url: pageURL)
         req1.setValue(chromeUA, forHTTPHeaderField: "User-Agent")
@@ -2811,6 +2813,8 @@ actor LinkResolverEngine {
         return String(text[groupRange])
     }
 
+    private static let htmlEntityRegex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#)
+
     private func htmlDecode(_ string: String) -> String {
         var result = string
             .replacingOccurrences(of: "&amp;", with: "&")
@@ -2818,7 +2822,7 @@ actor LinkResolverEngine {
             .replacingOccurrences(of: "&#39;", with: "'")
             .replacingOccurrences(of: "&lt;", with: "<")
             .replacingOccurrences(of: "&gt;", with: ">")
-        if let regex = try? NSRegularExpression(pattern: #"&#(x?[0-9a-fA-F]+);"#) {
+        if let regex = Self.htmlEntityRegex {
             let matches = regex.matches(in: result, range: NSRange(result.startIndex..<result.endIndex, in: result))
             for m in matches.reversed() {
                 guard let fullRange = Range(m.range, in: result),
