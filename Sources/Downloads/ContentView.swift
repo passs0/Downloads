@@ -876,12 +876,18 @@ final class ResolverViewModel: ObservableObject {
         }
 
         let targetDir = downloadDirectory
+        let groupMirrors = mirrors(for: item)
+        let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: groupMirrors).count
         Task {
             do {
                 let gid = try await Aria2DownloadManager.shared.startDownload(
                     for: item,
+                    mirrors: groupMirrors,
                     directory: targetDir
                 )
+                if pooledCount > 1 {
+                    showToast("Pooling \(pooledCount) mirrors concurrently for \(item.fileName)")
+                }
                 updateItem(id: item.id) {
                     $0.downloadState = .downloading(
                         gid: gid,
@@ -2671,9 +2677,12 @@ private struct FileDetailInspectorView: View {
                             }
 
                             InspectorInfoRow(label: "Size", value: item.sizeText)
+                            let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: vm.mirrors(for: item)).count
                             InspectorInfoRow(
                                 label: "Streams",
-                                value: item.resumability.isResumable ? "\(item.effectiveThreads)× Resumable" : "Single-Stream"
+                                value: item.resumability.isResumable
+                                    ? (pooledCount > 1 ? "\(item.effectiveThreads)× Resumable (\(pooledCount) mirrors pooled)" : "\(item.effectiveThreads)× Resumable")
+                                    : "Single-Stream"
                             )
                             InspectorInfoRow(label: "Folder", value: vm.downloadDirectory.lastPathComponent)
                             if let md5 = item.md5Hash {

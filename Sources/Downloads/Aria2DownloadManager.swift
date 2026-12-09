@@ -90,7 +90,11 @@ actor Aria2DownloadManager {
         }
     }
 
-    func startDownload(for item: ResolvedFileItem, directory: URL) async throws -> String {
+    func startDownload(
+        for item: ResolvedFileItem,
+        mirrors: [ResolvedFileItem] = [],
+        directory: URL
+    ) async throws -> String {
         if let megaKey = item.megaKey, !megaKey.isEmpty {
             return try await startMegaDownload(for: item, megaKey: megaKey, directory: directory)
         }
@@ -109,12 +113,14 @@ actor Aria2DownloadManager {
         let shouldContinue = (fileExists && !controlExists) ? false : item.resumability.isResumable
         let allowOverwrite = !controlExists
 
+        let uris = Self.poolableURIs(primary: item, mirrors: mirrors)
         let threads = item.effectiveThreads
+        let totalSplits = uris.count > 1 ? min(uris.count * threads, 16) : threads
         var options: [String: Any] = [
             "dir": directory.path,
             "out": item.fileName,
             "max-connection-per-server": "\(threads)",
-            "split": "\(threads)",
+            "split": "\(totalSplits)",
             "min-split-size": "4M",
             "continue": shouldContinue ? "true" : "false",
             "allow-overwrite": allowOverwrite ? "true" : "false",
@@ -134,13 +140,41 @@ actor Aria2DownloadManager {
             options["referer"] = ref
         }
 
-        let result = try await callRPC(method: "aria2.addUri", params: [[item.directURL], options])
+        let result = try await callRPC(method: "aria2.addUri", params: [uris, options])
         guard let gid = result as? String else {
             throw NSError(domain: "Aria2", code: 500, userInfo: [
                 NSLocalizedDescriptionKey: "Failed to start aria2c download task."
             ])
         }
         return gid
+    }
+
+    nonisolated static func poolableURIs(primary: ResolvedFileItem, mirrors: [ResolvedFileItem]) -> [String] {
+        var uris = [primary.directURL]
+        guard primary.resumability.isResumable, primary.megaKey == nil else {
+            return uris
+        }
+
+        var seen = Set(uris)
+        for m in mirrors {
+            guard m.id != primary.id,
+                  m.status.isResolved,
+                  !m.directURL.isEmpty,
+                  m.megaKey == nil,
+                  m.resumability.isResumable else { continue }
+
+            if let ps = primary.sizeBytes, let ms = m.sizeBytes, ps > 0, ms > 0, abs(ps - ms) > 1024 {
+                continue
+            }
+            // aria2.addUri shares one header/referer set across URIs in a task.
+            if m.cookieToken != primary.cookieToken { continue }
+            if let mRef = m.refererURL, !mRef.isEmpty, mRef != primary.refererURL { continue }
+
+            if seen.insert(m.directURL).inserted {
+                uris.append(m.directURL)
+            }
+        }
+        return uris
     }
 
     private func removeConflictingTasks(forPath targetPath: String) async {
