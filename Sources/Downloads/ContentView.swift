@@ -2390,6 +2390,7 @@ private struct MirrorSubRowView: View {
             Text(mirror.host.rawValue)
                 .font(.system(size: 12, weight: isSelectedMirror ? .semibold : .regular))
                 .foregroundStyle(isSelectedMirror ? .primary : .secondary)
+                .frame(width: 105, alignment: .leading)
 
             if mirror.status.isResolved {
                 Text(mirror.resumability.badgeTitle)
