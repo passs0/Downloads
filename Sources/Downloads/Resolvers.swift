@@ -211,14 +211,31 @@ actor LinkResolverEngine {
             normalizedURLString = item.sourceURL
         }
 
+        await onProgress("Resolving VikingFile mirror & page…")
+        guard let initialURL = URL(string: normalizedURLString) else { throw URLError(.badURL) }
+        let (pageData, pageResp) = try await performRequest(makeBrowserRequest(url: initialURL))
+        let httpResp = pageResp as? HTTPURLResponse
+        let finalPageURL = httpResp?.url?.absoluteString ?? normalizedURLString
+        let pageHTML = String(data: pageData, encoding: .utf8) ?? ""
+
+        if httpResp?.statusCode == 404 || pageHTML.localizedCaseInsensitiveContains("<title>File not found</title>") {
+            throw NSError(domain: "VikingFile", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "VikingFile file not found or removed."
+            ])
+        }
+
+        let detectedSitekey = firstMatch(pattern: #"data-sitekey=["']([^"']+)["']"#, in: pageHTML)
+            ?? firstMatch(pattern: #"sitekey\s*:\s*["']([^"']+)["']"#, in: pageHTML)
+            ?? "0x4AAAAAAAgbsMNBuk2d3Qp6"
+
         await onProgress("Solving Cloudflare Turnstile in WebKit…")
         let turnstileToken = try await WebKitSolver.shared.solveVikingTurnstile(
-            pageURL: normalizedURLString,
-            sitekey: "0x4AAAAAAAgbsMNBuk2d3Qp6"
+            pageURL: finalPageURL,
+            sitekey: detectedSitekey
         )
 
         await onProgress("Exchanging Turnstile token for direct CDN link…")
-        let postData = try await postVikingTurnstileToken(pageURL: normalizedURLString, token: turnstileToken)
+        let postData = try await postVikingTurnstileToken(pageURL: finalPageURL, token: turnstileToken)
 
         guard let json = try? JSONSerialization.jsonObject(with: postData) as? [String: Any] else {
             throw NSError(domain: "VikingFile", code: 500, userInfo: [
@@ -1538,6 +1555,7 @@ actor LinkResolverEngine {
         }
 
         let pathParts = parsed.pathComponents.filter { $0 != "/" }
+        let isArchive = pathParts.contains("archive")
         let fileID: String
         if let fIdx = pathParts.firstIndex(where: { $0 == "file" || $0 == "archive" }), fIdx + 1 < pathParts.count {
             fileID = pathParts[fIdx + 1]
@@ -1555,33 +1573,62 @@ actor LinkResolverEngine {
         var fileName = item.fileName
         var fallbackSize = item.sizeText
         var directURL: String?
+        var needsWebKitFallback = false
 
         if let pageURL = URL(string: cleanURL),
            let (pageData, _) = try? await performRequest(makeBrowserRequest(url: pageURL)),
            let html = String(data: pageData, encoding: .utf8) {
-            if let title = firstMatch(pattern: "<title>(.*?)</title>", in: html)?
-                .replacingOccurrences(of: " - workupload", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !title.isEmpty,
-               !title.lowercased().contains("are you a human"),
-               !title.lowercased().contains("file not found") {
-                fileName = htmlDecode(title)
-            }
-            if let sz = firstMatch(pattern: #"class="[^"]*filesize[^"]*"[^>]*>(.*?)<"#, in: html)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !sz.isEmpty {
-                fallbackSize = sz
+            let lowerHTML = html.lowercased()
+            if lowerHTML.contains("are you a human") || lowerHTML.contains("checking that you are not a robot") {
+                needsWebKitFallback = true
+            } else {
+                if let title = firstMatch(pattern: "<title>(.*?)</title>", in: html)?
+                    .replacingOccurrences(of: " - workupload", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !title.isEmpty,
+                   !title.lowercased().contains("file not found") {
+                    fileName = htmlDecode(title)
+                }
+                if let sz = firstMatch(pattern: #"class="[^"]*filesize[^"]*"[^>]*>(.*?)<"#, in: html)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !sz.isEmpty {
+                    fallbackSize = sz
+                }
             }
         }
 
-        if let apiURL = URL(string: "https://workupload.com/api/file/getDownloadServer/\(fileID)"),
-           let (dlData, dlResp) = try? await performRequest(makeBrowserRequest(url: apiURL, referer: cleanURL)),
-           (dlResp as? HTTPURLResponse)?.statusCode == 200,
-           let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
-           json["success"] as? Bool == true,
-           let dataDict = json["data"] as? [String: Any],
-           let urlStr = dataDict["url"] as? String, !urlStr.isEmpty {
-            directURL = urlStr
+        if !needsWebKitFallback {
+            let endpoints = isArchive
+                ? ["https://workupload.com/api/archive/getDownloadServer/\(fileID)", "https://workupload.com/api/file/getDownloadServer/\(fileID)"]
+                : ["https://workupload.com/api/file/getDownloadServer/\(fileID)"]
+            for endpoint in endpoints {
+                if let apiURL = URL(string: endpoint),
+                   let (dlData, dlResp) = try? await performRequest(makeBrowserRequest(url: apiURL, referer: cleanURL)),
+                   (dlResp as? HTTPURLResponse)?.statusCode == 200,
+                   let json = try? JSONSerialization.jsonObject(with: dlData) as? [String: Any],
+                   (json["success"] as? Bool == true || (json["success"] as? Int) == 1),
+                   let dataDict = json["data"] as? [String: Any],
+                   let urlStr = dataDict["url"] as? String, !urlStr.isEmpty {
+                    directURL = urlStr
+                    break
+                }
+            }
+        }
+
+        if directURL == nil || directURL?.isEmpty == true {
+            await onProgress("Clearing Workupload security check in WebKit…")
+            let wkResult = try await WebKitSolver.shared.solveWorkuploadPage(
+                pageURL: cleanURL,
+                fileID: fileID,
+                isArchive: isArchive
+            )
+            directURL = wkResult.directURL
+            if !wkResult.fileName.isEmpty {
+                fileName = htmlDecode(wkResult.fileName)
+            }
+            if !wkResult.sizeText.isEmpty {
+                fallbackSize = wkResult.sizeText
+            }
         }
 
         guard let finalDirect = directURL, !finalDirect.isEmpty else {

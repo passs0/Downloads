@@ -398,6 +398,96 @@ final class WebKitSolver: NSObject, ObservableObject, WKNavigationDelegate {
         ])
     }
 
+    /// Loads a Workupload page in WebKit, clears any anti-bot JS check, and queries getDownloadServer.
+    func solveWorkuploadPage(
+        pageURL: String,
+        fileID: String,
+        isArchive: Bool
+    ) async throws -> (directURL: String, fileName: String, sizeText: String) {
+        await acquireLock()
+        defer { releaseLock() }
+        try Task.checkCancellation()
+
+        currentActivity = "Solving Workupload security check…"
+        showSolverWindow(title: "Verifying Workupload Challenge…")
+
+        guard let url = URL(string: pageURL) else {
+            throw URLError(.badURL)
+        }
+        webView.load(URLRequest(url: url))
+
+        let primaryEndpoint = isArchive
+            ? "/api/archive/getDownloadServer/\(fileID)"
+            : "/api/file/getDownloadServer/\(fileID)"
+        let fallbackEndpoint = "/api/file/getDownloadServer/\(fileID)"
+
+        let checkJS = """
+        (function() {
+            var title = document.title || "";
+            var lowerTitle = title.toLowerCase();
+            if (lowerTitle.includes("file not found") || lowerTitle.includes("404")) {
+                return JSON.stringify({ notFound: true, title: title });
+            }
+            var bodyLen = document.body ? (document.body.innerText || "").length : 0;
+            var isChallenge = lowerTitle.includes("are you a human") || lowerTitle.includes("just a moment") || lowerTitle.includes("security check");
+            var sizeEl = document.querySelector("[class*='filesize'], .file-size");
+            var sizeText = sizeEl ? (sizeEl.innerText || "").trim() : "";
+
+            if (!isChallenge && bodyLen > 80 && !window.__wuFetching) {
+                window.__wuFetching = true;
+                var tryFetch = function(ep, nextEp) {
+                    fetch(ep, {
+                        headers: { "X-Requested-With": "XMLHttpRequest" }
+                    }).then(function(r) { return r.json(); }).then(function(j) {
+                        if (j && (j.success === true || j.success === 1) && j.data && j.data.url) {
+                            window.__wuDirect = j.data.url;
+                        } else if (nextEp) {
+                            tryFetch(nextEp, null);
+                        } else {
+                            window.__wuFetching = false;
+                        }
+                    }).catch(function() {
+                        if (nextEp) { tryFetch(nextEp, null); }
+                        else { window.__wuFetching = false; }
+                    });
+                };
+                var primary = "\(primaryEndpoint)";
+                var fallback = "\(fallbackEndpoint)";
+                tryFetch(primary, primary !== fallback ? fallback : null);
+            }
+            return JSON.stringify({
+                title: title,
+                sizeText: sizeText,
+                direct: window.__wuDirect || "",
+                notFound: false
+            });
+        })()
+        """
+
+        for _ in 1...30 {
+            try await Task.sleep(nanoseconds: 1_200_000_000)
+            if userCancelledChallenge { throw CancellationError() }
+            guard let info = await evalJSON(checkJS) else { continue }
+            if info["notFound"] as? Bool == true {
+                throw NSError(domain: "Workupload", code: 404, userInfo: [
+                    NSLocalizedDescriptionKey: "Workupload file not found or removed."
+                ])
+            }
+            let direct = (info["direct"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !direct.isEmpty, direct.hasPrefix("http") {
+                let rawTitle = (info["title"] as? String ?? "")
+                    .replacingOccurrences(of: " - workupload", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let sizeText = (info["sizeText"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return (directURL: direct, fileName: rawTitle, sizeText: sizeText)
+            }
+        }
+
+        throw NSError(domain: "WebKitSolver", code: 408, userInfo: [
+            NSLocalizedDescriptionKey: "Timed out waiting for Workupload security check to complete."
+        ])
+    }
+
     /// Loads a FuckingFast page in WebKit, clears any Cloudflare challenge, and extracts the direct dl.fuckingfast.co URL.
     func solveFuckingFastPage(pageURL: String) async throws -> (directURL: String, fileName: String, sizeText: String) {
         await acquireLock()
