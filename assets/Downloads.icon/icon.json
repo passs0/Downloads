@@ -5,18 +5,14 @@
   "fill" : "system-light",
   "groups" : [
     {
+      "blend-mode" : "soft-light",
       "layers" : [
-        {
-          "fill" : {
-            "solid" : "extended-srgb:0.20392,0.78039,0.34902,1.00000"
-          },
-          "image-name" : "2.4 – layer.svg",
-          "name" : "2.4 – layer"
-        },
         {
           "fill-specializations" : [
             {
-              "value" : "system-light"
+              "value" : {
+                "solid" : "extended-gray:0.25000,1.00000"
+              }
             },
             {
               "appearance" : "dark",
@@ -28,14 +24,21 @@
             }
           ],
           "image-name" : "4.2 – layer.svg",
-          "name" : "4.2 – layer"
+          "name" : "4.2 – layer",
+          "position" : {
+            "scale" : 1.9199999999999986,
+            "translation-in-points" : [
+              -492.7143749759997,
+              360.7577490239996
+            ]
+          }
         }
       ],
       "lighting" : "combined",
       "refractivity" : {
-        "depth" : 0.0552734375,
+        "depth" : 0.1295703125,
         "enabled" : true,
-        "strength" : 0.884921875
+        "strength" : 0.821015625
       },
       "shadow" : {
         "kind" : "neutral",
@@ -53,7 +56,14 @@
             "solid" : "extended-srgb:0.00000,0.53333,1.00000,1.00000"
           },
           "image-name" : "3.3 – layer.svg",
-          "name" : "3.3 – layer"
+          "name" : "3.3 – layer",
+          "position" : {
+            "scale" : 1.21,
+            "translation-in-points" : [
+              0,
+              0
+            ]
+          }
         }
       ],
       "shadow" : {
