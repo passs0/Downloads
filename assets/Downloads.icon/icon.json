@@ -31,10 +31,11 @@
           "name" : "4.2 – layer"
         }
       ],
+      "lighting" : "combined",
       "refractivity" : {
-        "depth" : 0.1284765625,
+        "depth" : 0.0552734375,
         "enabled" : true,
-        "strength" : 0.4640234375
+        "strength" : 0.884921875
       },
       "shadow" : {
         "kind" : "neutral",

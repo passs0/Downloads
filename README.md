@@ -32,7 +32,7 @@
 
 ## Install
 
-Download **`Downloads-1.5.8.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
+Download **`Downloads-1.5.9.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`). Optional: `unar` (`brew install unar`) for `.rar`/`.7z` auto-extraction.
 
