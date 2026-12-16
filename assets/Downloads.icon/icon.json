@@ -36,9 +36,9 @@
       ],
       "lighting" : "combined",
       "refractivity" : {
-        "depth" : 0.1295703125,
+        "depth" : 0,
         "enabled" : true,
-        "strength" : 0.821015625
+        "strength" : 1
       },
       "shadow" : {
         "kind" : "neutral",
