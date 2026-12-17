@@ -21,16 +21,11 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - name: Select Xcode with Icon Composer asset support
+      - name: Toolchain info
         run: |
-          XCODE_APP=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
-          if [ -n "$XCODE_APP" ]; then
-            echo "Selecting $XCODE_APP"
-            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          fi
-          xcrun --find actool
+          xcodebuild -version
           xcrun actool --version
           swift --version
 
@@ -53,7 +48,7 @@ jobs:
           ./create_dmg.sh "${{ steps.get_version.outputs.version }}"
 
       - name: Upload DMG Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Downloads-${{ steps.get_version.outputs.version }}-macOS
           path: dist/*.dmg

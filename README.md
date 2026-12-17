@@ -22,19 +22,31 @@
 
 ## What it does
 
-- **Resolves 27 file hosts:** 1fichier, AkiraBox, Buzzheavier, Catbox, DataNodes, Dropbox, DropDrive, FileDitch, FileKeeper, FilesYard, FuckingFast, GitHub, Gofile, Hugging Face, Internet Archive, KrakenFiles, MediaFire, MEGA (native AES-128-CTR decryption), MegaDB, Mocha, Pixeldrain, Qiwi, Rootz, Send.cm/Send.now, UploadHaven, VikingFile, and Workupload.
-- **Multi-threaded `aria2c` downloads:** Built-in JSON-RPC `aria2c` manager with pause, resume, speed/ETA, `Download All` (`⇧⌘D`), live concurrency/speed-limit Settings (`⌘,`), and automatic `Cookie`/`Referer` forwarding.
-- **Post-download automation:** Automatic MD5/SHA-256 checksum verification and multi-part `.rar`/`.zip`/`.7z`/`.tar` auto-extraction (via `ditto`/`tar`/`unar`/`7zz`) with optional Trash cleanup.
-- **Expandable mirror grouping & concurrent pooling:** Groups identical files across mirrors into a single row with resumability/thread badges, and automatically pools compatible resumable mirrors concurrently in `aria2.addUri` for faster downloads.
-- **Smart clipboard & Click'n'Load:** Watches the clipboard for URLs and rich HTML/RTF hyperlinks (`⇧⌘V`), and listens on `127.0.0.1:9666` for browser `Click'n'Load` buttons.
-- **Native macOS experience:** Safari-style Dock progress bar, completion notifications, unseen Dock badge, single bounce, and full keyboard shortcuts (`⌘⌫`, `⌘D`, `⇧⌘D`, `⌘.`, `⌘L`, `⌘R`, `⌥⌘I`, `⌘,`).
-- **Resumability check:** Probes `Accept-Ranges: bytes` before downloading and exports ready-to-run `curl` / `aria2c` commands when needed.
+- **Resolves 27 file hosts:** paste a link from 1fichier, Gofile, MediaFire, MEGA, Pixeldrain, Hugging Face, Internet Archive and more, and get a direct download.
+- **Fast, resumable downloads:** powered by `aria2c` with pause, resume, speed and ETA, a speed limit, and mirrors pooled together when they allow it.
+- **Picks up links for you:** watches the clipboard, opens `.dlc` containers, and accepts browser Click'n'Load.
+- **After the download:** verifies checksums and extracts multi-part archives.
+- **Feels like a Mac app:** Dock progress, notifications, and full keyboard shortcuts.
+
+## How it compares
+
+| | Downloads | Motrix | JDownloader |
+|---|---|---|---|
+| Native macOS (SwiftUI) | Yes | No (Electron) | No (Java) |
+| Engine | aria2 | aria2 | Built-in |
+| File-host link resolving | 27 hosts | No | Hundreds |
+| Torrents / magnets | No | Yes | Plugin |
+| Premium accounts | No | No | Yes |
+| Cross-platform | No | Yes | Yes |
+| Free and open source | Yes | Yes | Free, partly closed |
+
+**Where Downloads falls short:** it has no torrent support, no premium-account login, a much smaller host list than JDownloader, and it is macOS only.
 
 ## Install
 
 Download **`Downloads-1.5.11.dmg`** from [Releases](https://github.com/passs0/Downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
-Requires `aria2` (`brew install aria2`). Optional: `unar` (`brew install unar`) for `.rar`/`.7z` auto-extraction.
+Requires `aria2` (`brew install aria2`). Optional: `unar` for `.rar`/`.7z` extraction.
 
 Or build and install from source:
 ```zsh
