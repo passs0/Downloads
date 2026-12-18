@@ -4,13 +4,16 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 APP_NAME="Downloads"
-VERSION="${1:-1.1.0}"
+DEFAULT_VER=$(awk '/CFBundleShortVersionString/{getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit}' build_app.sh)
+VERSION="${1:-${DEFAULT_VER:-1.5.11}}"
 DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 DIST_DIR="dist"
 BUILD_DIR="build"
 
-echo "==> Building ${APP_NAME}.app..."
-./build_app.sh
+if [ ! -d "${BUILD_DIR}/${APP_NAME}.app" ]; then
+    echo "==> Building ${APP_NAME}.app..."
+    ./build_app.sh
+fi
 
 echo "==> Packaging ${DMG_NAME}..."
 rm -rf "${DIST_DIR}"

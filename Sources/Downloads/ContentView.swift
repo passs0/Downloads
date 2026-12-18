@@ -1517,7 +1517,6 @@ struct ContentView: View {
                                     systemImage: "arrow.clockwise"
                                 )
                             }
-                            .keyboardShortcut("r", modifiers: [.command])
                             .disabled(selected.allSatisfy { $0.downloadState.isActive })
 
                             Button(role: .destructive) {
@@ -1808,49 +1807,21 @@ private struct MainListAreaView: View {
     var body: some View {
         if vm.filteredItems.isEmpty {
             Group {
-                if !vm.items.isEmpty {
-                    if !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        if #available(macOS 14.0, *) {
-                            ContentUnavailableView.search(text: vm.searchText)
-                        } else {
-                            VStack(spacing: 8) {
-                                Label("No Matching Links", systemImage: "magnifyingglass")
-                                    .font(.title3)
-                                Text("No items match \"\(vm.searchText)\".")
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    } else {
-                        if #available(macOS 14.0, *) {
-                            ContentUnavailableView("No Links in Selection", systemImage: "tray", description: Text("Try selecting All Links in the sidebar."))
-                        } else {
-                            Text("No links in this view.")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                } else if #available(macOS 14.0, *) {
+                if vm.items.isEmpty {
                     ContentUnavailableView {
-                        Label("No Links Added", systemImage: "link")
+                        Label("No Links", systemImage: "link")
                     } description: {
-                        Text("Paste or drop links here to resolve direct downloads.")
+                        Text("Paste or drop links to get started.")
                     } actions: {
                         Button("Paste Link") {
                             vm.pasteAndResolveFromClipboard()
                         }
                         .buttonStyle(.borderedProminent)
                     }
+                } else if !vm.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ContentUnavailableView.search(text: vm.searchText)
                 } else {
-                    VStack(spacing: 12) {
-                        Label("No Links Added", systemImage: "link")
-                            .font(.title3)
-                        Text("Paste or drop links here to resolve direct downloads.")
-                            .foregroundStyle(.secondary)
-                        Button("Paste Link") {
-                            vm.pasteAndResolveFromClipboard()
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .padding()
+                    ContentUnavailableView("No Links Here", systemImage: "tray")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2812,23 +2783,11 @@ private struct FileDetailInspectorView: View {
                         InspectorInfoRow(label: "Source", value: item.sourceURL, lineLimit: 3)
                     }
                 } else {
-                    Group {
-                        if #available(macOS 14.0, *) {
-                            ContentUnavailableView(
-                                "No Selection",
-                                systemImage: "sidebar.right",
-                                description: Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
-                            )
-                        } else {
-                            VStack(spacing: 12) {
-                                Label("No Selection", systemImage: "sidebar.right")
-                                    .font(.title3)
-                                Text("Select a link to inspect its resumability, direct URL, aria2c controls, and archive contents.")
-                                    .foregroundStyle(.secondary)
-                                    .multilineTextAlignment(.center)
-                            }
-                        }
-                    }
+                    ContentUnavailableView(
+                        "No Selection",
+                        systemImage: "sidebar.right",
+                        description: Text("Select a link to see its details.")
+                    )
                     .padding(.top, 40)
                 }
             }

@@ -40,7 +40,10 @@
 | Cross-platform | No | Yes | Yes |
 | Free and open source | Yes | Yes | Free, partly closed |
 
-**Where Downloads falls short:** it has no torrent support, no premium-account login, a much smaller host list than JDownloader, and it is macOS only.
+**Where Downloads falls short:**
+- No torrent or magnet link support.
+- No premium-account login.
+- Smaller file-host list than JDownloader, and macOS only.
 
 ## Install
 
