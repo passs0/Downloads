@@ -205,8 +205,10 @@ final class ResolverViewModel: ObservableObject {
 
     var selectedItem: ResolvedFileItem? {
         if selectedItemIDs.count == 1, let id = selectedItemIDs.first {
-            return groupedRows.map(\.primary).first(where: { $0.id == id })
-                ?? filteredItems.first(where: { $0.id == id })
+            if let group = groupedRows.first(where: { $0.primary.id == id || $0.mirrors.contains(where: { $0.id == id }) }) {
+                return group.primary
+            }
+            return filteredItems.first(where: { $0.id == id })
         }
         if selectedItemIDs.isEmpty {
             return groupedRows.first?.primary ?? filteredItems.first
@@ -243,10 +245,12 @@ final class ResolverViewModel: ObservableObject {
         return order.compactMap { key in
             guard let group = buckets[key], !group.isEmpty else { return nil }
             let primary: ResolvedFileItem
-            if let active = group.first(where: { $0.downloadState.isActive || $0.downloadState.isPaused || $0.downloadState.isCompleted }) {
+            if let active = group.first(where: { $0.downloadState.isActive || $0.downloadState.isPaused }) {
                 primary = active
             } else if let prefID = preferredMirrorIDs[key], let pref = group.first(where: { $0.id == prefID }) {
                 primary = pref
+            } else if let completed = group.first(where: { $0.downloadState.isCompleted }) {
+                primary = completed
             } else if let resolved = group.first(where: { $0.status.isResolved }) {
                 primary = resolved
             } else {
@@ -276,9 +280,14 @@ final class ResolverViewModel: ObservableObject {
     func selectMirror(_ mirror: ResolvedFileItem, replacing current: ResolvedFileItem) {
         let key = fileGroupKey(for: mirror)
         preferredMirrorIDs[key] = mirror.id
-        if selectedItemIDs.contains(current.id) {
-            selectedItemIDs.remove(current.id)
-            selectedItemIDs.insert(mirror.id)
+        if selectedItemIDs.contains(current.id) || selectedItemIDs.isEmpty {
+            selectedItemIDs = [mirror.id]
+        } else {
+            let groupIDs = Set(mirrors(for: mirror).map(\.id))
+            if !selectedItemIDs.isDisjoint(with: groupIDs) {
+                selectedItemIDs.subtract(groupIDs)
+                selectedItemIDs.insert(mirror.id)
+            }
         }
     }
 
@@ -1406,6 +1415,8 @@ struct ContentView: View {
                     AddLinkBarView(vm: vm)
                     Divider()
                     MainListAreaView(vm: vm)
+                    Divider()
+                    StatusBarView(vm: vm)
                 }
                 .background(Color(nsColor: .windowBackgroundColor))
 
@@ -1420,9 +1431,8 @@ struct ContentView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
-                        .background(.regularMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5))
-                        .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+                        .adaptiveGlassSurface(in: Capsule())
+                        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
                         .padding(.bottom, 42)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -1670,16 +1680,16 @@ private struct AddLinkBarView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: detectedHost == .unknown ? "link" : detectedHost.symbolName)
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(detectedHost == .unknown ? .secondary : detectedHost.accentColor)
-                        .frame(width: 18)
+                        .frame(width: 16)
 
                     TextField("Paste link to download…", text: $vm.urlInput)
                         .textFieldStyle(.plain)
-                        .font(.body)
+                        .font(.system(size: 13))
                         .focused($isFocused)
                         .onSubmit {
                             submitURL()
@@ -1705,31 +1715,34 @@ private struct AddLinkBarView: View {
                         .help("Clear link")
                         .accessibilityLabel("Clear link")
                     }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.8)
-                )
 
-                Button {
-                    vm.showPasswordField.toggle()
-                } label: {
-                    Image(systemName: vm.showPasswordField ? "key.fill" : "key")
-                        .font(.system(size: 13))
-                        .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
-                        .frame(width: 24, height: 24)
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            vm.showPasswordField.toggle()
+                        }
+                    } label: {
+                        Image(systemName: vm.showPasswordField ? "key.fill" : "key")
+                            .font(.system(size: 12))
+                            .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
+                            .frame(width: 22, height: 22)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Optional password for protected Gofile folders")
+                    .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
                 }
-                .buttonStyle(.plain)
-                .help("Optional password for protected Gofile folders")
-                .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6.5)
+                .adaptiveGlassSurface(in: Capsule(), interactive: true)
+                .overlay(
+                    Capsule()
+                        .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
+                )
 
                 Button("Resolve") {
                     submitURL()
                 }
-                .buttonStyle(.borderedProminent)
+                .adaptiveProminentButtonStyle()
+                .controlSize(.regular)
                 .disabled(vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.return, modifiers: [.command])
             }
@@ -1738,13 +1751,14 @@ private struct AddLinkBarView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "lock.fill")
                         .foregroundStyle(.secondary)
-                        .font(.system(size: 12))
+                        .font(.system(size: 11.5))
                     SecureField("Optional folder password (for password-protected Gofile links)", text: $vm.passwordInput)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(size: 12))
-                        .frame(maxWidth: 360)
+                        .frame(maxWidth: 380)
                     Spacer()
                 }
+                .padding(.horizontal, 4)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
 
@@ -1752,37 +1766,44 @@ private struct AddLinkBarView: View {
                 let hosts = Array(Set(vm.detectedClipboardURLs.map { SupportedHost.detect(from: $0).rawValue })).sorted()
                 let count = vm.detectedClipboardURLs.count
                 HStack(spacing: 8) {
-                    Image(systemName: "doc.on.clipboard")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    Text("Clipboard: \(count) \(count == 1 ? "link" : "links") (\(hosts.joined(separator: ", ")))")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
+                    Image(systemName: "doc.on.clipboard.fill")
+                        .font(.system(size: 11.5))
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(Color.accentColor)
+                    Text("Clipboard: \(count) \(count == 1 ? "link" : "links")")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    if !hosts.isEmpty {
+                        Text(hosts.joined(separator: ", "))
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Spacer()
                     Button(count == 1 ? "Add" : "Add \(count)") {
                         vm.acceptDetectedClipboardURLs()
                     }
-                    .buttonStyle(.bordered)
+                    .adaptiveSecondaryButtonStyle()
                     .controlSize(.small)
                     Button {
                         vm.dismissDetectedClipboardURLs()
                     } label: {
                         Image(systemName: "xmark")
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 10.5, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
                     .help("Dismiss clipboard suggestion")
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5.5)
+                .adaptiveGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
         .background(.bar)
         .onReceive(NotificationCenter.default.publisher(for: .focusLinkField)) { _ in
             isFocused = true
@@ -1796,6 +1817,72 @@ private struct AddLinkBarView: View {
             from: trimmed,
             password: vm.passwordInput.isEmpty ? nil : vm.passwordInput
         )
+    }
+}
+
+// MARK: - Bottom Finder-Style Status Bar
+
+private struct StatusBarView: View {
+    @ObservedObject var vm: ResolverViewModel
+
+    private var summaryText: String {
+        let groups = vm.groupedRows
+        let totalCount = groups.count
+        let doneCount = groups.filter { $0.primary.downloadState.isCompleted }.count
+        let totalBytes = groups.compactMap(\.primary.sizeBytes).reduce(0, +)
+        var parts: [String] = ["\(totalCount) \(totalCount == 1 ? "item" : "items")"]
+        if doneCount > 0 {
+            parts.append("\(doneCount) downloaded")
+        }
+        if totalBytes > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
+    private var activeSpeedBytesPerSec: Int64 {
+        vm.items.reduce(0) { sum, item in
+            if case .downloading(_, _, _, let speed, _) = item.downloadState {
+                return sum + speed
+            }
+            return sum
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(summaryText)
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            if activeSpeedBytesPerSec > 0 {
+                Text("•  \(ByteCountFormatter.string(fromByteCount: activeSpeedBytesPerSec, countStyle: .file))/s")
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.blue)
+            }
+
+            Spacer()
+
+            Button {
+                vm.chooseDownloadDirectory()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 10.5))
+                    Text(vm.downloadDirectory.lastPathComponent)
+                        .font(.system(size: 11))
+                }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Change download folder (\(vm.downloadDirectory.path))")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 5)
+        .background(.bar)
     }
 }
 
@@ -1856,8 +1943,10 @@ private struct MainListAreaView: View {
                             primaryItem: group.primary,
                             vm: vm
                         )
-                        .padding(.leading, 36)
+                        .padding(.leading, 43)
+                        .padding(.trailing, 4)
                         .selectionDisabled(true)
+                        .listRowSeparator(.hidden)
                     }
                 }
             }
@@ -2048,33 +2137,15 @@ private struct ResolvedFileRowView: View {
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(.secondary)
 
-                                if mirrors.count > 1 {
+                                if !item.archiveEntries.isEmpty {
                                     Text("•")
                                         .foregroundStyle(.quaternary)
-
-                                    Button {
-                                        vm.toggleGroupExpanded(groupKey)
-                                    } label: {
-                                        HStack(spacing: 3) {
-                                            Text("\(mirrors.count) mirrors")
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 9, weight: .semibold))
-                                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                                        }
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .help(isExpanded ? "Collapse mirrors" : "Expand to compare all \(mirrors.count) mirrors")
-                                }
-
-                                if !item.archiveEntries.isEmpty {
-                                    Text("• \(item.archiveEntries.count) files")
+                                    Text("\(item.archiveEntries.count) files")
                                         .font(.system(size: 11.5))
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            .opacity(isDone ? 0.75 : 1.0)
+                            .opacity(isDone ? 0.78 : 1.0)
                         }
 
                     case .failed(let error):
@@ -2091,6 +2162,32 @@ private struct ResolvedFileRowView: View {
                 }
 
                 Spacer(minLength: 8)
+
+                if mirrors.count > 1 {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.18)) {
+                            vm.toggleGroupExpanded(groupKey)
+                        }
+                    } label: {
+                        HStack(spacing: 3.5) {
+                            Text("\(mirrors.count) mirrors")
+                                .font(.system(size: 11, weight: .medium))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        }
+                        .foregroundStyle(isExpanded ? Color.accentColor : .secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(
+                            (isExpanded ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)),
+                            in: Capsule()
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .help(isExpanded ? "Collapse mirrors" : "Compare and select from \(mirrors.count) mirrors")
+                }
 
                 rowActionButtons
             }
@@ -2344,33 +2441,39 @@ private struct MirrorSubRowView: View {
     let mirror: ResolvedFileItem
     let primaryItem: ResolvedFileItem
     @ObservedObject var vm: ResolverViewModel
+    @State private var isHovered = false
 
     private var isSelectedMirror: Bool { mirror.id == primaryItem.id }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: isSelectedMirror ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 13))
-                .foregroundStyle(isSelectedMirror ? Color.blue : Color.secondary.opacity(0.5))
+                .foregroundStyle(isSelectedMirror ? Color.accentColor : Color.secondary.opacity(0.45))
+                .frame(width: 16)
 
             Image(systemName: mirror.host.symbolName)
-                .font(.system(size: 11))
+                .font(.system(size: 12))
+                .symbolRenderingMode(.hierarchical)
                 .foregroundStyle(mirror.host.accentColor)
-                .frame(width: 14)
+                .frame(width: 16)
 
             Text(mirror.host.rawValue)
-                .font(.system(size: 12, weight: isSelectedMirror ? .semibold : .regular))
+                .font(.system(size: 12.5, weight: isSelectedMirror ? .semibold : .regular))
                 .foregroundStyle(isSelectedMirror ? .primary : .secondary)
-                .frame(width: 105, alignment: .leading)
+                .lineLimit(1)
+
+            if isSelectedMirror {
+                Text("Active")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 8)
 
             if mirror.status.isResolved {
-                Text(mirror.resumability.badgeTitle)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(mirror.resumability.badgeColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(mirror.resumability.badgeColor.opacity(0.12), in: Capsule())
-                    .help(mirror.resumability.detailedDescription)
+                CapabilityTag(capability: mirror.resumability, compact: true)
+                    .frame(width: 108, alignment: .trailing)
             } else if case .resolving = mirror.status {
                 HStack(spacing: 4) {
                     ProgressView()
@@ -2379,32 +2482,43 @@ private struct MirrorSubRowView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
+                .frame(width: 108, alignment: .trailing)
             } else if case .failed = mirror.status {
-                Text("Failed")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(Color.red.opacity(0.12), in: Capsule())
-            }
-
-            Spacer()
-
-            if mirror.status.isFailed {
-                Button("Retry") {
-                    vm.retryItem(mirror)
+                HStack(spacing: 6) {
+                    Text("Failed")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.red)
+                    Button("Retry") {
+                        vm.retryItem(mirror)
+                    }
+                    .adaptiveSecondaryButtonStyle()
+                    .controlSize(.mini)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+                .frame(width: 108, alignment: .trailing)
             }
         }
-        .contentShape(Rectangle())
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(isSelectedMirror ? Color.accentColor.opacity(0.1) : (isHovered ? Color.primary.opacity(0.05) : Color.primary.opacity(0.02)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(isSelectedMirror ? Color.accentColor.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.22), lineWidth: 0.6)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .onHover { hovering in
+            isHovered = hovering
+        }
         .onTapGesture {
             if mirror.status.isResolved {
-                vm.selectMirror(mirror, replacing: primaryItem)
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    vm.selectMirror(mirror, replacing: primaryItem)
+                }
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 1)
     }
 }
 
@@ -2435,364 +2549,613 @@ private struct FileDetailInspectorView: View {
     @ObservedObject var vm: ResolverViewModel
     @ObservedObject var solver: WebKitSolver
 
+    private static let addedFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateStyle = .medium
+        df.timeStyle = .short
+        return df
+    }()
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 let multiSelected = vm.selectedItems
                 if multiSelected.count > 1 {
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack(spacing: 12) {
-                            Image(systemName: "doc.on.doc.fill")
-                                .font(.system(size: 28))
-                                .foregroundStyle(.blue)
-                                .frame(width: 44, height: 44)
-
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text("\(multiSelected.count) Items Selected")
-                                    .font(.system(size: 14, weight: .semibold))
-                                let totalBytes = multiSelected.compactMap(\.sizeBytes).reduce(0, +)
-                                if totalBytes > 0 {
-                                    Text("Total: \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))")
-                                        .font(.system(size: 12))
-                                        .monospacedDigit()
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        VStack(spacing: 8) {
-                            Button {
-                                for target in multiSelected where target.status.isResolved && !target.downloadState.isActive && !target.downloadState.isCompleted {
-                                    vm.startDownload(for: target)
-                                }
-                            } label: {
-                                Label("Download Selected", systemImage: "arrow.down.circle.fill")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.borderedProminent)
-
-                            Button {
-                                for target in multiSelected where !target.downloadState.isActive {
-                                    vm.refreshLink(for: target)
-                                }
-                            } label: {
-                                Label("Refresh Selected Links", systemImage: "arrow.clockwise")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-
-                            Button(role: .destructive) {
-                                vm.removeItems(multiSelected)
-                            } label: {
-                                Label("Remove \(multiSelected.count) Selected…", systemImage: "trash")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
+                    multiSelectionInspector(multiSelected)
                 } else if let item = vm.selectedItem {
-                    // Finder "Get Info"-style Header
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(nsImage: item.finderIcon)
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 44, height: 44)
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(item.fileName)
-                                .font(.system(size: 13.5, weight: .semibold))
-                                .lineLimit(nil)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                            Text("\(item.sizeText) • \(item.host.rawValue)")
-                                .font(.system(size: 12))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if item.status.isResolved {
-                        // Primary Action Controls
-                        HStack(spacing: 8) {
-                            switch item.downloadState {
-                            case .idle:
-                                Button {
-                                    vm.startDownload(for: item)
-                                } label: {
-                                    Label("Download", systemImage: "arrow.down.circle.fill")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.blue)
-
-                                Button {
-                                    vm.refreshLink(for: item)
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                }
-                                .buttonStyle(.bordered)
-                                .help("Refresh link & session")
-
-                            case .failed:
-                                Button {
-                                    vm.refreshLink(for: item, autoResume: true)
-                                } label: {
-                                    Label("Refresh & Retry", systemImage: "arrow.clockwise")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.blue)
-
-                            case .starting:
-                                HStack {
-                                    ProgressView().controlSize(.small)
-                                    Text("Starting download…")
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                }
-
-                            case .downloading(_, let completed, let total, let speed, let conn):
-                                VStack(alignment: .leading, spacing: 6) {
-                                    if total > 0 {
-                                        ProgressView(value: Double(completed), total: Double(total))
-                                            .tint(.blue)
-                                    }
-                                    HStack {
-                                        Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s • \(conn) threads")
-                                            .font(.system(size: 11.5))
-                                            .monospacedDigit()
-                                            .foregroundStyle(.secondary)
-                                        Spacer()
-                                        if item.resumability.isResumable {
-                                            Button("Pause") { vm.pauseDownload(for: item) }
-                                                .buttonStyle(.bordered)
-                                                .controlSize(.small)
-                                        }
-                                        Button("Cancel") { vm.cancelDownload(for: item) }
-                                            .buttonStyle(.bordered)
-                                            .controlSize(.small)
-                                    }
-                                }
-
-                            case .paused:
-                                Button {
-                                    vm.resumeDownload(for: item)
-                                } label: {
-                                    Label("Resume", systemImage: "play.fill")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .tint(.orange)
-
-                                Button {
-                                    vm.refreshLink(for: item)
-                                } label: {
-                                    Image(systemName: "arrow.clockwise")
-                                }
-                                .buttonStyle(.bordered)
-                                .help("Refresh expired session link before resuming")
-
-                                Button("Cancel") {
-                                    vm.cancelDownload(for: item)
-                                }
-                                .buttonStyle(.bordered)
-
-                            case .completed:
-                                Button {
-                                    vm.revealInFinder(for: item)
-                                } label: {
-                                    Label("Show in Finder", systemImage: "folder.fill")
-                                        .frame(maxWidth: .infinity)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-
-                        Divider()
-
-                        // Finder-style Key-Value Metadata
-                        let itemMirrors = vm.mirrors(for: item)
-                        VStack(alignment: .leading, spacing: 8) {
-                            if itemMirrors.count > 1 {
-                                HStack {
-                                    Text("Mirror")
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 72, alignment: .trailing)
-                                    Menu {
-                                        ForEach(itemMirrors) { m in
-                                            Button {
-                                                vm.selectMirror(m, replacing: item)
-                                            } label: {
-                                                if m.id == item.id {
-                                                    Label("\(m.host.rawValue) (Active)", systemImage: "checkmark")
-                                                } else if m.status.isFailed {
-                                                    Text("\(m.host.rawValue) (Failed)")
-                                                } else {
-                                                    Text(m.host.rawValue)
-                                                }
-                                            }
-                                        }
-                                    } label: {
-                                        Text("\(item.host.rawValue) (\(itemMirrors.count) sources)")
-                                            .font(.system(size: 11.5))
-                                    }
-                                    .menuStyle(.borderlessButton)
-                                    .fixedSize()
-                                    Spacer()
-                                }
-                            } else {
-                                InspectorInfoRow(label: "Host", value: item.host.rawValue)
-                            }
-
-                            InspectorInfoRow(label: "Size", value: item.sizeText)
-                            let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: vm.mirrors(for: item)).count
-                            InspectorInfoRow(
-                                label: "Streams",
-                                value: item.resumability.isResumable
-                                    ? (pooledCount > 1 ? "\(item.effectiveThreads)× Resumable (\(pooledCount) mirrors pooled)" : "\(item.effectiveThreads)× Resumable")
-                                    : "Single-Stream"
-                            )
-                            InspectorInfoRow(label: "Folder", value: vm.downloadDirectory.lastPathComponent)
-                            if let md5 = item.md5Hash {
-                                let labelSuffix: String = switch item.checksumStatus {
-                                case .verifying: " (Verifying…)"
-                                case .verified: " ✓ Verified"
-                                case .mismatch(_, let actual): " ✕ Mismatch (\(actual.prefix(8)))"
-                                case nil: ""
-                                }
-                                InspectorInfoRow(label: "Checksum", value: md5 + labelSuffix)
-                            }
-                            InspectorInfoRow(label: "Direct URL", value: item.directURL, lineLimit: 2)
-                            InspectorInfoRow(label: "Source", value: item.sourceURL, lineLimit: 2)
-                        }
-
-                        Divider()
-
-                        // Compact Copy Actions
-                        HStack(spacing: 6) {
-                            Button("Copy Link") {
-                                vm.copyToClipboard(item.directURL, label: "Copied direct link")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button("Copy aria2c") {
-                                vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            Button("Copy curl") {
-                                vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-
-                            if let tok = item.cookieToken {
-                                Button("Cookie") {
-                                    vm.copyToClipboard("accountToken=\(tok)", label: "Copied accountToken cookie")
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                            }
-                        }
-
-                        if !item.archiveEntries.isEmpty {
-                            Divider()
-                            VStack(alignment: .leading, spacing: 8) {
-                                HStack {
-                                    Text("Archive Contents (\(item.archiveEntries.count))")
-                                        .font(.system(size: 11.5, weight: .semibold))
-                                        .foregroundStyle(.secondary)
-                                    Spacer()
-                                    Button("Copy All") {
-                                        let all = item.archiveEntries.map(\.directURL).joined(separator: "\n")
-                                        vm.copyToClipboard(all, label: "Copied all \(item.archiveEntries.count) archive links")
-                                    }
-                                    .buttonStyle(.link)
-                                    .font(.system(size: 11.5, weight: .medium))
-                                }
-
-                                VStack(spacing: 4) {
-                                    ForEach(item.archiveEntries) { entry in
-                                        HStack(spacing: 8) {
-                                            VStack(alignment: .leading, spacing: 1) {
-                                                Text(entry.shortName)
-                                                    .font(.system(size: 11.5, weight: .medium))
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                                Text(entry.formattedSize)
-                                                    .font(.system(size: 10.5))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(.secondary)
-                                            }
-                                            Spacer()
-                                            Button {
-                                                vm.downloadArchiveEntry(entry, parent: item)
-                                            } label: {
-                                                Image(systemName: "arrow.down.circle")
-                                                    .font(.system(size: 12))
-                                            }
-                                            .buttonStyle(.borderless)
-                                            .help("Download \(entry.shortName)")
-
-                                            Button {
-                                                vm.copyToClipboard(entry.directURL, label: "Copied \(entry.shortName)")
-                                            } label: {
-                                                Image(systemName: "doc.on.doc")
-                                                    .font(.system(size: 11))
-                                            }
-                                            .buttonStyle(.borderless)
-                                            .help("Copy direct link for \(entry.shortName)")
-                                        }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 5)
-                                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    }
-                                }
-                            }
-                        }
-                    } else if case .resolving(let step) = item.status {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text(step)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 8)
-                    } else if case .failed(let err) = item.status {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Label("Resolution Failed", systemImage: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                                .font(.system(size: 12.5, weight: .semibold))
-                            Text(err)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                            Button("Retry Now") {
-                                vm.retryItem(item)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                        }
-                        Divider()
-                        InspectorInfoRow(label: "Source", value: item.sourceURL, lineLimit: 3)
-                    }
+                    singleItemInspector(item)
                 } else {
                     ContentUnavailableView(
                         "No Selection",
                         systemImage: "sidebar.right",
-                        description: Text("Select a link to see its details.")
+                        description: Text("Select a link to inspect details, mirrors, and actions.")
                     )
-                    .padding(.top, 40)
+                    .padding(.top, 56)
                 }
             }
-            .padding(16)
+            .padding(14)
         }
+    }
+
+    @ViewBuilder
+    private func multiSelectionInspector(_ multiSelected: [ResolvedFileItem]) -> some View {
+        let totalBytes = multiSelected.compactMap(\.sizeBytes).reduce(0, +)
+        let readyCount = multiSelected.filter { $0.status.isResolved && !$0.downloadState.isActive && !$0.downloadState.isCompleted }.count
+        let completedCount = multiSelected.filter { $0.downloadState.isCompleted }.count
+
+        VStack(spacing: 10) {
+            Image(systemName: "doc.on.doc.fill")
+                .font(.system(size: 34))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.accentColor)
+                .frame(height: 52)
+
+            Text("\(multiSelected.count) Items Selected")
+                .font(.system(size: 14, weight: .semibold))
+
+            HStack(spacing: 8) {
+                if totalBytes > 0 {
+                    Text(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                if completedCount > 0 {
+                    StatusPill(title: "\(completedCount) Done", symbol: "checkmark.circle.fill", color: .green)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 8)
+
+        VStack(spacing: 8) {
+            if readyCount > 0 {
+                Button {
+                    for target in multiSelected where target.status.isResolved && !target.downloadState.isActive && !target.downloadState.isCompleted {
+                        vm.startDownload(for: target)
+                    }
+                } label: {
+                    Label("Download \(readyCount) Ready", systemImage: "arrow.down.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveProminentButtonStyle()
+            }
+
+            Button {
+                for target in multiSelected where !target.downloadState.isActive {
+                    vm.refreshLink(for: target)
+                }
+            } label: {
+                Label("Refresh Selected Links", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .adaptiveSecondaryButtonStyle()
+
+            Button {
+                let links = multiSelected.filter { $0.status.isResolved && !$0.directURL.isEmpty }.map(\.directURL)
+                if !links.isEmpty {
+                    vm.copyToClipboard(links.joined(separator: "\n"), label: "Copied \(links.count) direct links")
+                }
+            } label: {
+                Label("Copy Direct Links", systemImage: "doc.on.doc")
+                    .frame(maxWidth: .infinity)
+            }
+            .adaptiveSecondaryButtonStyle()
+
+            Button(role: .destructive) {
+                vm.removeItems(multiSelected)
+            } label: {
+                Label("Remove \(multiSelected.count) Selected…", systemImage: "trash")
+                    .frame(maxWidth: .infinity)
+            }
+            .adaptiveSecondaryButtonStyle()
+        }
+        .inspectorCard()
+    }
+
+    @ViewBuilder
+    private func singleItemInspector(_ item: ResolvedFileItem) -> some View {
+        let itemMirrors = vm.mirrors(for: item)
+
+        // Finder / Photos-style Centered Hero Header
+        VStack(spacing: 8) {
+            Image(nsImage: item.finderIcon)
+                .resizable()
+                .aspectRatio(contentMode: .fit)
+                .frame(width: 64, height: 64)
+                .shadow(color: .black.opacity(0.22), radius: 8, y: 4)
+
+            Text(item.fileName)
+                .font(.system(size: 13.5, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+
+            Text("\(item.sizeText)  ·  \(item.fileKindDescription)")
+                .font(.system(size: 11.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            statusBadge(for: item)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 4)
+        .padding(.bottom, 2)
+
+        if item.status.isResolved {
+            // Primary Action Row
+            primaryActions(for: item)
+
+            // Interactive Mirrors Card (makes mirror selection obvious & visual)
+            if itemMirrors.count > 1 {
+                mirrorsCard(item: item, mirrors: itemMirrors)
+            }
+
+            // Details Card
+            VStack(alignment: .leading, spacing: 9) {
+                sectionHeader("Details")
+
+                InspectorInfoRow(label: "Host", value: item.host.rawValue)
+                InspectorInfoRow(label: "Size", value: item.sizeText)
+                let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: itemMirrors).count
+                InspectorInfoRow(
+                    label: "Streams",
+                    value: item.resumability.isResumable
+                        ? (pooledCount > 1 ? "\(item.effectiveThreads)× (\(pooledCount) mirrors pooled)" : "\(item.effectiveThreads)× Resumable")
+                        : "1× Single-Stream"
+                )
+
+                HStack(alignment: .center, spacing: 8) {
+                    Text("Save To")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 64, alignment: .trailing)
+
+                    Button {
+                        vm.chooseDownloadDirectory()
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "folder.fill")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                            Text(vm.downloadDirectory.lastPathComponent)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.system(size: 8.5, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .help("Change download folder (\(vm.downloadDirectory.path))")
+
+                    Spacer(minLength: 0)
+                }
+
+                InspectorInfoRow(label: "Added", value: Self.addedFormatter.string(from: item.addedAt))
+
+                if let md5 = item.md5Hash {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text("Checksum")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 64, alignment: .trailing)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(md5)
+                                .font(.system(size: 10.5, design: .monospaced))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+
+                            switch item.checksumStatus {
+                            case .verifying:
+                                Label("Verifying…", systemImage: "hourglass")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
+                            case .verified:
+                                Label("Verified", systemImage: "checkmark.seal.fill")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.green)
+                            case .mismatch(_, let actual):
+                                Label("Mismatch (\(actual.prefix(8)))", systemImage: "xmark.seal.fill")
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.red)
+                            case nil:
+                                EmptyView()
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        copyIconButton(md5, label: "Copied checksum", help: "Copy checksum")
+                    }
+                }
+            }
+            .inspectorCard()
+
+            // Links & CLI Commands Card
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader("Links & Commands")
+
+                copyableURLRow(label: "Direct", value: item.directURL, copyLabel: "Copied direct link")
+                copyableURLRow(label: "Source", value: item.sourceURL, copyLabel: "Copied source URL")
+
+                Divider()
+                    .opacity(0.6)
+
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    commandButton("Copy Link", systemImage: "doc.on.doc") {
+                        vm.copyToClipboard(item.directURL, label: "Copied direct link")
+                    }
+                    commandButton("Copy aria2c", systemImage: "bolt.horizontal") {
+                        vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
+                    }
+                    commandButton("Copy curl", systemImage: "terminal") {
+                        vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
+                    }
+                    if let tok = item.cookieToken {
+                        commandButton("Copy Cookie", systemImage: "key") {
+                            vm.copyToClipboard("accountToken=\(tok)", label: "Copied accountToken cookie")
+                        }
+                    } else if let sourceURL = URL(string: item.sourceURL) {
+                        commandButton("Open Source", systemImage: "safari") {
+                            NSWorkspace.shared.open(sourceURL)
+                        }
+                    }
+                }
+            }
+            .inspectorCard()
+
+            // Archive Contents Card
+            if !item.archiveEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        sectionHeader("Archive Contents (\(item.archiveEntries.count))")
+                        Spacer()
+                        Button("Copy All") {
+                            let all = item.archiveEntries.map(\.directURL).joined(separator: "\n")
+                            vm.copyToClipboard(all, label: "Copied all \(item.archiveEntries.count) archive links")
+                        }
+                        .buttonStyle(.link)
+                        .font(.system(size: 11, weight: .medium))
+                    }
+
+                    VStack(spacing: 4) {
+                        ForEach(item.archiveEntries) { entry in
+                            HStack(spacing: 8) {
+                                Image(systemName: "doc")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 14)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(entry.shortName)
+                                        .font(.system(size: 11.5, weight: .medium))
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Text(entry.formattedSize)
+                                        .font(.system(size: 10))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer(minLength: 4)
+                                Button {
+                                    vm.downloadArchiveEntry(entry, parent: item)
+                                } label: {
+                                    Image(systemName: "arrow.down.circle")
+                                        .font(.system(size: 12.5))
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Download \(entry.shortName)")
+
+                                copyIconButton(entry.directURL, label: "Copied \(entry.shortName)", help: "Copy direct link for \(entry.shortName)")
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                    }
+                }
+                .inspectorCard()
+            }
+        } else if case .resolving(let step) = item.status {
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(step)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .inspectorCard()
+        } else if case .failed(let err) = item.status {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Resolution Failed", systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.red)
+                    .font(.system(size: 12.5, weight: .semibold))
+                Text(err)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                Button("Retry Now") {
+                    vm.retryItem(item)
+                }
+                .adaptiveProminentButtonStyle()
+                .controlSize(.small)
+                Divider()
+                copyableURLRow(label: "Source", value: item.sourceURL, copyLabel: "Copied source URL")
+            }
+            .inspectorCard()
+        }
+    }
+
+    @ViewBuilder
+    private func statusBadge(for item: ResolvedFileItem) -> some View {
+        switch item.status {
+        case .queued:
+            StatusPill(title: "Queued", symbol: "clock.fill", color: .secondary)
+        case .resolving:
+            StatusPill(title: "Resolving", symbol: "arrow.triangle.2.circlepath", color: .blue)
+        case .failed:
+            StatusPill(title: "Failed", symbol: "exclamationmark.triangle.fill", color: .red)
+        case .resolved:
+            switch item.downloadState {
+            case .completed:
+                StatusPill(title: "Downloaded", symbol: "checkmark.circle.fill", color: .green)
+            case .downloading:
+                StatusPill(title: "Downloading", symbol: "arrow.down.circle.fill", color: .blue)
+            case .paused:
+                StatusPill(title: "Paused", symbol: "pause.circle.fill", color: .orange)
+            case .starting:
+                StatusPill(title: "Starting…", symbol: "hourglass", color: .blue)
+            case .failed:
+                StatusPill(title: "Download Failed", symbol: "exclamationmark.circle.fill", color: .red)
+            case .idle:
+                StatusPill(title: "Ready", symbol: "link.circle.fill", color: .blue)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func primaryActions(for item: ResolvedFileItem) -> some View {
+        switch item.downloadState {
+        case .idle:
+            HStack(spacing: 8) {
+                Button {
+                    vm.startDownload(for: item)
+                } label: {
+                    Label("Download", systemImage: "arrow.down.circle.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveProminentButtonStyle()
+                .tint(.accentColor)
+
+                Button {
+                    vm.refreshLink(for: item)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .adaptiveSecondaryButtonStyle()
+                .help("Refresh link & session")
+            }
+
+        case .failed:
+            Button {
+                vm.refreshLink(for: item, autoResume: true)
+            } label: {
+                Label("Refresh & Retry", systemImage: "arrow.clockwise")
+                    .frame(maxWidth: .infinity)
+            }
+            .adaptiveProminentButtonStyle()
+
+        case .starting:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Starting download…")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .inspectorCard(padding: 10)
+
+        case .downloading(_, let completed, let total, let speed, let conn):
+            VStack(alignment: .leading, spacing: 8) {
+                if total > 0 {
+                    ProgressView(value: Double(completed), total: Double(total))
+                        .tint(.blue)
+                } else {
+                    ProgressView()
+                }
+                HStack {
+                    Text("\(ByteCountFormatter.string(fromByteCount: speed, countStyle: .file))/s  ·  \(conn)×")
+                        .font(.system(size: 11.5))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    if item.resumability.isResumable {
+                        Button("Pause") { vm.pauseDownload(for: item) }
+                            .adaptiveSecondaryButtonStyle()
+                            .controlSize(.small)
+                    }
+                    Button("Cancel") { vm.cancelDownload(for: item) }
+                        .adaptiveSecondaryButtonStyle()
+                        .controlSize(.small)
+                }
+            }
+            .inspectorCard(padding: 10)
+
+        case .paused:
+            HStack(spacing: 8) {
+                Button {
+                    vm.resumeDownload(for: item)
+                } label: {
+                    Label("Resume", systemImage: "play.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveProminentButtonStyle()
+                .tint(.orange)
+
+                Button {
+                    vm.refreshLink(for: item)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .adaptiveSecondaryButtonStyle()
+                .help("Refresh expired session link before resuming")
+
+                Button("Cancel") {
+                    vm.cancelDownload(for: item)
+                }
+                .adaptiveSecondaryButtonStyle()
+            }
+
+        case .completed(let localPath):
+            HStack(spacing: 8) {
+                Button {
+                    vm.revealInFinder(for: item)
+                } label: {
+                    Label("Show in Finder", systemImage: "folder.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .adaptiveSecondaryButtonStyle()
+
+                if FileManager.default.fileExists(atPath: localPath) {
+                    Button {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: localPath))
+                    } label: {
+                        Image(systemName: "arrow.up.forward.square")
+                    }
+                    .adaptiveSecondaryButtonStyle()
+                    .help("Open file")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mirrorsCard(item: ResolvedFileItem, mirrors: [ResolvedFileItem]) -> some View {
+        let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: mirrors).count
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                sectionHeader("Mirrors (\(mirrors.count))")
+                Spacer()
+                if pooledCount > 1 {
+                    Text("Pooled")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                        .help("aria2c will pool \(pooledCount) compatible mirrors concurrently")
+                }
+            }
+
+            VStack(spacing: 4) {
+                ForEach(mirrors) { m in
+                    let isActive = m.id == item.id
+                    Button {
+                        if m.status.isResolved {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                vm.selectMirror(m, replacing: item)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: isActive ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 12.5))
+                                .foregroundStyle(isActive ? Color.accentColor : Color.secondary.opacity(0.45))
+
+                            Image(systemName: m.host.symbolName)
+                                .font(.system(size: 11.5))
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(m.host.accentColor)
+                                .frame(width: 15)
+
+                            Text(m.host.rawValue)
+                                .font(.system(size: 12, weight: isActive ? .semibold : .regular))
+                                .foregroundStyle(isActive ? .primary : .secondary)
+                                .lineLimit(1)
+
+                            Spacer(minLength: 4)
+
+                            if m.status.isResolved {
+                                CapabilityTag(capability: m.resumability, compact: true)
+                            } else if m.status.isFailed {
+                                Text("Failed")
+                                    .font(.system(size: 10, weight: .medium))
+                                    .foregroundStyle(.red)
+                            } else {
+                                ProgressView().controlSize(.mini)
+                            }
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(isActive ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.03))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(isActive ? Color.accentColor.opacity(0.32) : .clear, lineWidth: 0.75)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!m.status.isResolved)
+                }
+            }
+        }
+        .inspectorCard()
+    }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .textCase(nil)
+    }
+
+    private func copyableURLRow(label: String, value: String, copyLabel: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 46, alignment: .trailing)
+
+            Text(value)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.primary.opacity(0.9))
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            copyIconButton(value, label: copyLabel, help: "Copy \(label.lowercased()) URL")
+        }
+    }
+
+    private func copyIconButton(_ value: String, label: String, help: String) -> some View {
+        Button {
+            vm.copyToClipboard(value, label: label)
+        } label: {
+            Image(systemName: "doc.on.doc")
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 20)
+        }
+        .buttonStyle(.borderless)
+        .help(help)
+    }
+
+    private func commandButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.system(size: 11.5, weight: .medium))
+                .frame(maxWidth: .infinity)
+        }
+        .adaptiveSecondaryButtonStyle()
+        .controlSize(.small)
     }
 }
 
@@ -2806,7 +3169,7 @@ private struct InspectorInfoRow: View {
             Text(label)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .trailing)
+                .frame(width: 64, alignment: .trailing)
 
             Text(value)
                 .font(.system(size: 11.5))

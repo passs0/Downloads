@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 
 APP_NAME="Downloads"
 DEFAULT_VER=$(awk '/CFBundleShortVersionString/{getline; gsub(/.*<string>|<\/string>.*/, ""); print; exit}' build_app.sh)
-VERSION="${1:-${DEFAULT_VER:-1.5.11}}"
+VERSION="${1:-${DEFAULT_VER:-1.6.0}}"
 DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 DIST_DIR="dist"
 BUILD_DIR="build"

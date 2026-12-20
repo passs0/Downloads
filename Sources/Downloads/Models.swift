@@ -249,6 +249,17 @@ enum ResumabilityCapability: Equatable, Codable {
         }
     }
 
+    var shortLabel: String {
+        switch self {
+        case .unknown:
+            return "Checking…"
+        case .resumable(let threads):
+            return "\(threads)× Resumable"
+        case .singleStreamOnly:
+            return "1× Stream"
+        }
+    }
+
     var detailedDescription: String {
         switch self {
         case .unknown:
@@ -488,6 +499,18 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
             return NSWorkspace.shared.icon(for: utType)
         }
         return NSWorkspace.shared.icon(for: .data)
+    }
+
+    var fileKindDescription: String {
+        let ext = (fileName as NSString).pathExtension.lowercased()
+        if !ext.isEmpty, let utType = UTType(filenameExtension: ext),
+           let desc = utType.localizedDescription, !desc.isEmpty {
+            return desc
+        }
+        if !ext.isEmpty {
+            return "\(ext.uppercased()) File"
+        }
+        return "Document"
     }
 
     var effectiveThreads: Int {
