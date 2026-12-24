@@ -65,9 +65,9 @@ struct DownloadsApp: App {
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") {
                     UpdateChecker.check(
-                        repo: "passs0/Downloads",
+                        repo: "passs0/downloads",
                         appName: "Downloads",
-                        fallbackURL: URL(string: "https://github.com/passs0/Downloads/releases")
+                        fallbackURL: URL(string: "https://github.com/passs0/downloads/releases")
                     )
                 }
             }
