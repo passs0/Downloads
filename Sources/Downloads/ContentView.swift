@@ -1247,8 +1247,7 @@ final class ResolverViewModel: ObservableObject {
                 localPath: localPath,
                 allItems: items,
                 password: AppSettings.shared.archivePassword,
-                trashAfterExtract: AppSettings.shared.trashArchivesAfterExtract,
-                handoffToArchiveApp: AppSettings.shared.autoExtractViaArchiveApp
+                trashAfterExtract: AppSettings.shared.trashArchivesAfterExtract
             ) {
                 showToast(outcome.message)
             }

@@ -25,7 +25,7 @@
 - **Resolves 27 file hosts:** paste a link from 1fichier, Gofile, MediaFire, MEGA, Pixeldrain, Hugging Face, Internet Archive and more, and get a direct download.
 - **Fast, resumable downloads:** powered by `aria2c` with pause, resume, speed and ETA, a speed limit, and automatic simultaneous multi-mirror pooling.
 - **Picks up links for you:** watches the clipboard, opens `.dlc` containers, and accepts browser Click'n'Load.
-- **After the download:** verifies MD5/SHA-256 checksums and hands off completed archives to `Archive.app` (or `Archive Utility.app` for unsupported formats), with built-in extraction as a fallback.
+- **After the download:** verifies MD5/SHA-256 checksums and auto-extracts completed archives (including multi-part `.rar`, `.7z`, and `.zip`).
 - **Feels like a Mac app:** Dock progress, notifications, and full keyboard shortcuts.
 
 ## How it compares

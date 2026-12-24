@@ -1,4 +1,3 @@
-import AppKit
 import CryptoKit
 import Foundation
 
@@ -58,39 +57,19 @@ actor PostDownloadManager {
         let extractedTo: String?
     }
 
-    private static let archiveAppURL = URL(fileURLWithPath: "/Applications/Archive.app")
-    private static let archiveUtilityURL = URL(fileURLWithPath: "/System/Library/CoreServices/Applications/Archive Utility.app")
-
-    private static let archiveAppSupportedExtensions: Set<String> = [
-        "zip", "tar", "gz", "tgz", "bz2", "tbz2", "tbz", "xz", "txz",
-        "7z", "rar", "zst", "tzst", "lzma", "lha", "lzh", "arj", "cab",
-        "cpio", "cpgz", "z01", "001", "r00", "iso", "xar", "pkg", "exe",
-        "msi", "wim", "esd", "chm", "squashfs", "vhd", "vhdx", "vmdk",
-        "qcow2", "rpm", "deb"
-    ]
-
-    private static let extraCompressionExtensions: Set<String> = [
-        "sit", "sitx", "hqx", "bin", "cpt", "ace", "aar", "yaa",
-        "z", "bz", "taz", "lz", "lzo", "rz", "arc", "zoo", "uue"
-    ]
-
     func extractIfReady(
         completedItem: ResolvedFileItem,
         localPath: String,
         allItems: [ResolvedFileItem],
         password: String,
-        trashAfterExtract: Bool,
-        handoffToArchiveApp: Bool = true
+        trashAfterExtract: Bool
     ) async -> ExtractionOutcome? {
         let url = URL(fileURLWithPath: localPath)
         let name = url.lastPathComponent
         let lower = name.lowercased()
-        let ext = url.pathExtension.lowercased()
 
         // Determine archive family & whether this is a multi-part archive
         let partPrefix = Self.multiPartPrefix(for: lower)
-        let isArchiveAppSupported = partPrefix != nil || Self.archiveAppSupportedExtensions.contains(ext)
-        let isExtraCompression = Self.extraCompressionExtensions.contains(ext)
         let isSingleCLIArchive = lower.hasSuffix(".zip")
             || lower.hasSuffix(".tar")
             || lower.hasSuffix(".tar.gz")
@@ -100,11 +79,7 @@ actor PostDownloadManager {
             || (lower.hasSuffix(".rar") && partPrefix == nil)
             || (lower.hasSuffix(".7z") && partPrefix == nil)
 
-        if handoffToArchiveApp {
-            guard isArchiveAppSupported || isExtraCompression else { return nil }
-        } else {
-            guard partPrefix != nil || isSingleCLIArchive else { return nil }
-        }
+        guard partPrefix != nil || isSingleCLIArchive else { return nil }
 
         var archivePartsToExtract: [URL] = [url]
         var primaryArchiveURL = url
@@ -140,41 +115,6 @@ actor PostDownloadManager {
 
         guard !extractedKeys.contains(extractionKey) else { return nil }
         extractedKeys.insert(extractionKey)
-
-        if handoffToArchiveApp {
-            let hasArchiveApp = FileManager.default.fileExists(atPath: Self.archiveAppURL.path)
-            let targetAppURL: URL
-            let appLabel: String
-            if hasArchiveApp && isArchiveAppSupported {
-                targetAppURL = Self.archiveAppURL
-                appLabel = "Archive.app"
-            } else if FileManager.default.fileExists(atPath: Self.archiveUtilityURL.path) {
-                targetAppURL = Self.archiveUtilityURL
-                appLabel = "Archive Utility.app"
-            } else {
-                extractedKeys.remove(extractionKey)
-                return ExtractionOutcome(
-                    message: "Neither Archive.app nor Archive Utility.app was found.",
-                    extractedTo: nil
-                )
-            }
-
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            do {
-                try await NSWorkspace.shared.open([primaryArchiveURL], withApplicationAt: targetAppURL, configuration: config)
-                return ExtractionOutcome(
-                    message: "Handed off \(primaryArchiveURL.lastPathComponent) to \(appLabel)",
-                    extractedTo: primaryArchiveURL.deletingLastPathComponent().path
-                )
-            } catch {
-                extractedKeys.remove(extractionKey)
-                return ExtractionOutcome(
-                    message: "Failed to hand off to \(appLabel): \(error.localizedDescription)",
-                    extractedTo: nil
-                )
-            }
-        }
 
         let destDir = primaryArchiveURL.deletingLastPathComponent()
         let ok: Bool

@@ -18,7 +18,6 @@ final class AppSettings: ObservableObject {
     }
 
     @AppStorage("autoExtractArchives") var autoExtractArchives: Bool = true
-    @AppStorage("autoExtractViaArchiveApp") var autoExtractViaArchiveApp: Bool = true
     @AppStorage("trashArchivesAfterExtract") var trashArchivesAfterExtract: Bool = false
     @AppStorage("archivePassword") var archivePassword: String = ""
     @AppStorage("verifyChecksums") var verifyChecksums: Bool = true
@@ -58,19 +57,13 @@ struct SettingsView: View {
                 }
             }
 
-            Section("Post-Download & Archive Handoff") {
+            Section("Post-Download") {
                 Toggle("Verify MD5 / SHA-256 checksums automatically", isOn: $settings.verifyChecksums)
                 Toggle("Auto-extract completed archives", isOn: $settings.autoExtractArchives)
 
                 if settings.autoExtractArchives {
-                    Toggle("Hand off to Archive.app", isOn: $settings.autoExtractViaArchiveApp)
-                    Text("Opens completed archives in Archive.app, or Archive Utility.app for unsupported compression formats.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if !settings.autoExtractViaArchiveApp {
-                        Toggle("Move archive parts to Trash after extraction", isOn: $settings.trashArchivesAfterExtract)
-                        SecureField("Default archive password (optional)", text: $settings.archivePassword)
-                    }
+                    Toggle("Move archive parts to Trash after extraction", isOn: $settings.trashArchivesAfterExtract)
+                    SecureField("Default archive password (optional)", text: $settings.archivePassword)
                 }
             }
 
