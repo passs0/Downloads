@@ -5,7 +5,7 @@
 <h1 align="center">Downloads</h1>
 
 <p align="center">
-  A native macOS direct-link resolver and multi-threaded download manager for 31 file hosts, powered by <code>aria2c</code>.
+  A native macOS direct-link resolver and multi-threaded download manager for 27 file hosts, powered by <code>aria2c</code>.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 
 ## What it does
 
-- **Resolves 31 file hosts:** paste a link from 1fichier, Gofile, MediaFire, MEGA, Pixeldrain, Hugging Face, Internet Archive, Pillowcase, Mixdrop, Streamable, DoodStream and more, and get a direct download.
+- **Resolves 27 file hosts:** paste a link from 1fichier, Gofile, MediaFire, MEGA, Pixeldrain, Hugging Face, Internet Archive and more, and get a direct download.
 - **Fast, resumable downloads:** powered by `aria2c` with pause, resume, speed and ETA, a speed limit, and automatic simultaneous multi-mirror pooling.
 - **Picks up links for you:** watches the clipboard, opens `.dlc` containers, and accepts browser Click'n'Load.
 - **After the download:** verifies MD5/SHA-256 checksums and auto-extracts completed archives (including multi-part `.rar`, `.7z`, and `.zip`).
@@ -34,7 +34,7 @@
 |---|---|---|---|
 | Native macOS (SwiftUI) | Yes | No (Electron) | No (Java) |
 | Engine | aria2 | aria2 | Built-in |
-| File-host link resolving | 31 hosts | No | Hundreds |
+| File-host link resolving | 27 hosts | No | Hundreds |
 | Torrents / magnets | No | Yes | Plugin |
 | Premium accounts | No | No | Yes |
 | Cross-platform | No | Yes | Yes |
