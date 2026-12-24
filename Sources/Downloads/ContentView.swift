@@ -104,9 +104,26 @@ final class ResolverViewModel: ObservableObject {
         }
     }
 
+    private struct LossyDecodableItem: Decodable {
+        let item: ResolvedFileItem?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            item = try? container.decode(ResolvedFileItem.self)
+        }
+    }
+
     private func loadLibrary() {
-        guard let data = try? Data(contentsOf: Self.libraryFileURL),
-              var loaded = try? JSONDecoder().decode([ResolvedFileItem].self, from: data) else {
+        guard let data = try? Data(contentsOf: Self.libraryFileURL) else {
+            return
+        }
+        let decoder = JSONDecoder()
+        var loaded: [ResolvedFileItem]
+        if let direct = try? decoder.decode([ResolvedFileItem].self, from: data) {
+            loaded = direct
+        } else if let lossy = try? decoder.decode([LossyDecodableItem].self, from: data) {
+            loaded = lossy.compactMap(\.item)
+        } else {
             return
         }
 
@@ -1230,7 +1247,8 @@ final class ResolverViewModel: ObservableObject {
                 localPath: localPath,
                 allItems: items,
                 password: AppSettings.shared.archivePassword,
-                trashAfterExtract: AppSettings.shared.trashArchivesAfterExtract
+                trashAfterExtract: AppSettings.shared.trashArchivesAfterExtract,
+                handoffToArchiveApp: AppSettings.shared.autoExtractViaArchiveApp
             ) {
                 showToast(outcome.message)
             }
@@ -1411,30 +1429,27 @@ struct ContentView: View {
             SidebarView(vm: vm)
                 .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 270)
         } detail: {
-            ZStack {
-                MainListAreaView(vm: vm)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        AddLinkBarView(vm: vm)
-                    }
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        StatusBarView(vm: vm)
-                    }
+            ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    AddLinkBarView(vm: vm)
+                    Divider()
+                    MainListAreaView(vm: vm)
+                    Divider()
+                    StatusBarView(vm: vm)
+                }
 
                 if let banner = vm.statusBannerText {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                            Text(banner)
-                                .font(.system(size: 12.5, weight: .medium))
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .adaptiveGlassSurface(in: Capsule())
-                        .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-                        .padding(.bottom, 46)
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(banner)
+                            .font(.system(size: 12.5, weight: .medium))
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .adaptiveGlassSurface(in: Capsule())
+                    .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
+                    .padding(.bottom, 44)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -1492,13 +1507,6 @@ struct ContentView: View {
                     }
                     .disabled(!vm.filteredItems.contains(where: { $0.status.isResolved }))
                     .help("Copy all resolved direct download links")
-
-                    Button {
-                        vm.showInspector.toggle()
-                    } label: {
-                        Label("Inspector", systemImage: "sidebar.right")
-                    }
-                    .help("Toggle File Inspector")
 
                     Menu {
                         Button {
@@ -1573,6 +1581,15 @@ struct ContentView: View {
                     }
                     .menuIndicator(.hidden)
                     .help("More link and download actions")
+                }
+
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        vm.showInspector.toggle()
+                    } label: {
+                        Label("Inspector", systemImage: "sidebar.right")
+                    }
+                    .help("Toggle File Inspector")
                 }
             }
         }
@@ -1743,13 +1760,19 @@ private struct AddLinkBarView: View {
                     .transition(.scale(scale: 0.92).combined(with: .opacity))
                 }
             }
-            .padding(.leading, 14)
-            .padding(.trailing, hasInput ? 6 : 10)
-            .padding(.vertical, 6.5)
-            .adaptiveGlassSurface(in: Capsule(), interactive: true)
+            .padding(.leading, 10)
+            .padding(.trailing, hasInput ? 6 : 8)
+            .padding(.vertical, 6)
+            .background(
+                Color(nsColor: .textBackgroundColor).opacity(0.75),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
             .overlay(
-                Capsule()
-                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1.25)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        isFocused ? Color.accentColor.opacity(0.65) : Color(nsColor: .separatorColor).opacity(0.55),
+                        lineWidth: isFocused ? 1.5 : 0.75
+                    )
             )
             .animation(.easeInOut(duration: 0.15), value: hasInput)
 
@@ -1790,7 +1813,7 @@ private struct AddLinkBarView: View {
                     Button(count == 1 ? "Add" : "Add \(count)") {
                         vm.acceptDetectedClipboardURLs()
                     }
-                    .adaptiveSecondaryButtonStyle()
+                    .buttonStyle(.bordered)
                     .controlSize(.small)
                     Button {
                         vm.dismissDetectedClipboardURLs()
@@ -1802,15 +1825,22 @@ private struct AddLinkBarView: View {
                     .buttonStyle(.plain)
                     .help("Dismiss clipboard suggestion")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 5.5)
-                .adaptiveGlassSurface(in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(
+                    Color.accentColor.opacity(0.08),
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.2), lineWidth: 0.75)
+                )
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 8)
+        .padding(.vertical, 10)
+        .background(.bar)
         .onReceive(NotificationCenter.default.publisher(for: .focusLinkField)) { _ in
             isFocused = true
         }
@@ -1888,7 +1918,7 @@ private struct StatusBarView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
-        .background(.ultraThinMaterial)
+        .background(.bar)
     }
 }
 
@@ -2012,6 +2042,14 @@ private struct MainListAreaView: View {
 
     @ViewBuilder
     private func singleRowContextMenu(for item: ResolvedFileItem, mirrors: [ResolvedFileItem]) -> some View {
+        if let sourceURL = URL(string: item.sourceURL) {
+            Button {
+                NSWorkspace.shared.open(sourceURL)
+            } label: {
+                Label("Open in Default Browser", systemImage: "safari")
+            }
+        }
+
         if item.status.isResolved {
             Button {
                 vm.startDownload(for: item)
@@ -2170,29 +2208,36 @@ private struct ResolvedFileRowView: View {
                 Spacer(minLength: 10)
 
                 if mirrors.count > 1 {
+                    let pooledCount = Aria2DownloadManager.poolableURIs(primary: item, mirrors: mirrors).count
                     Button {
                         withAnimation(.easeInOut(duration: 0.18)) {
                             vm.toggleGroupExpanded(groupKey)
                         }
                     } label: {
                         HStack(spacing: 4) {
-                            Text("\(mirrors.count) mirrors")
+                            if pooledCount > 1 {
+                                Image(systemName: "arrow.triangle.branch")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            Text(pooledCount > 1 ? "\(pooledCount)× mirrors" : "\(mirrors.count) mirrors")
                                 .font(.system(size: 11, weight: .medium))
                                 .monospacedDigit()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 8.5, weight: .bold))
                                 .rotationEffect(.degrees(isExpanded ? 90 : 0))
                         }
-                        .foregroundStyle(isExpanded ? Color.accentColor : .secondary)
+                        .foregroundStyle(isExpanded ? Color.accentColor : (pooledCount > 1 ? .green : .secondary))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
-                            (isExpanded ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.04)),
+                            (isExpanded ? Color.accentColor.opacity(0.11) : (pooledCount > 1 ? Color.green.opacity(0.10) : Color.primary.opacity(0.04))),
                             in: Capsule()
                         )
                     }
                     .buttonStyle(.plain)
-                    .help(isExpanded ? "Collapse mirrors" : "Compare and select from \(mirrors.count) mirrors")
+                    .help(pooledCount > 1
+                          ? "Simultaneously pools \(pooledCount) compatible mirrors in aria2c. Click to inspect."
+                          : (isExpanded ? "Collapse mirrors" : "Compare and select from \(mirrors.count) mirrors"))
                 }
 
                 rowActionButtons

@@ -31,6 +31,12 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
     case uploadhaven = "UploadHaven"
     case unknown = "Unknown"
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = SupportedHost(rawValue: raw) ?? .unknown
+    }
+
     public var id: String { rawValue }
 
     public var symbolName: String {

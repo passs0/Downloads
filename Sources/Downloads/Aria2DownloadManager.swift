@@ -116,23 +116,33 @@ actor Aria2DownloadManager {
 
         let uris = Self.poolableURIs(primary: item, mirrors: mirrors)
         let threads = item.effectiveThreads
-        let totalSplits = uris.count > 1 ? min(uris.count * threads, 16) : threads
+        let totalSplits = uris.count > 1 ? min(max(uris.count * threads, 2), 16) : threads
         var options: [String: Any] = [
             "dir": directory.path,
             "out": item.fileName,
             "max-connection-per-server": "\(threads)",
             "split": "\(totalSplits)",
-            "min-split-size": "4M",
+            "min-split-size": uris.count > 1 ? "1M" : "4M",
             "continue": shouldContinue ? "true" : "false",
             "allow-overwrite": allowOverwrite ? "true" : "false",
             "auto-file-renaming": "false",
             "file-allocation": "none",
-            "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
+            "user-agent": item.customHeaders?["User-Agent"] ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"
         ]
+        if uris.count > 1 {
+            options["uri-selector"] = "adaptive"
+        }
 
         var headers: [String] = []
         if let token = item.cookieToken, !token.isEmpty {
             headers.append("Cookie: accountToken=\(token)")
+        } else if let cookieHeader = item.cookieHeader, !cookieHeader.isEmpty {
+            headers.append("Cookie: \(cookieHeader)")
+        }
+        if let customHeaders = item.customHeaders {
+            for (key, value) in customHeaders where key.caseInsensitiveCompare("User-Agent") != .orderedSame && key.caseInsensitiveCompare("Referer") != .orderedSame && key.caseInsensitiveCompare("Cookie") != .orderedSame {
+                headers.append("\(key): \(value)")
+            }
         }
         if !headers.isEmpty {
             options["header"] = headers
@@ -169,6 +179,7 @@ actor Aria2DownloadManager {
             }
             // aria2.addUri shares one header/referer set across URIs in a task.
             if m.cookieToken != primary.cookieToken { continue }
+            if m.cookieHeader != primary.cookieHeader { continue }
             if let mRef = m.refererURL, !mRef.isEmpty, mRef != primary.refererURL { continue }
 
             if seen.insert(m.directURL).inserted {

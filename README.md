@@ -23,9 +23,9 @@
 ## What it does
 
 - **Resolves 27 file hosts:** paste a link from 1fichier, Gofile, MediaFire, MEGA, Pixeldrain, Hugging Face, Internet Archive and more, and get a direct download.
-- **Fast, resumable downloads:** powered by `aria2c` with pause, resume, speed and ETA, a speed limit, and mirrors pooled together when they allow it.
+- **Fast, resumable downloads:** powered by `aria2c` with pause, resume, speed and ETA, a speed limit, and automatic simultaneous multi-mirror pooling.
 - **Picks up links for you:** watches the clipboard, opens `.dlc` containers, and accepts browser Click'n'Load.
-- **After the download:** verifies checksums and extracts multi-part archives.
+- **After the download:** verifies MD5/SHA-256 checksums and hands off completed archives to `Archive.app` (or `Archive Utility.app` for unsupported formats), with built-in extraction as a fallback.
 - **Feels like a Mac app:** Dock progress, notifications, and full keyboard shortcuts.
 
 ## How it compares
@@ -47,7 +47,7 @@
 
 ## Install
 
-Download **`downloads-v1.7.0.dmg`** from [Releases](https://github.com/passs0/downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
+Download **`downloads-v1.8.0.dmg`** from [Releases](https://github.com/passs0/downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`). Optional: `unar` for `.rar`/`.7z` extraction.
 

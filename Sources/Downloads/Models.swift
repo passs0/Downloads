@@ -200,6 +200,8 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
     var directURL: String
     var alternateURL: String?
     var cookieToken: String?
+    var cookieHeader: String?
+    var customHeaders: [String: String]?
     var md5Hash: String?
     var refererURL: String?
     var megaKey: String?
@@ -220,6 +222,8 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         directURL: String = "",
         alternateURL: String? = nil,
         cookieToken: String? = nil,
+        cookieHeader: String? = nil,
+        customHeaders: [String: String]? = nil,
         md5Hash: String? = nil,
         refererURL: String? = nil,
         megaKey: String? = nil,
@@ -239,6 +243,8 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         self.directURL = directURL
         self.alternateURL = alternateURL
         self.cookieToken = cookieToken
+        self.cookieHeader = cookieHeader
+        self.customHeaders = customHeaders
         self.md5Hash = md5Hash
         self.refererURL = refererURL
         self.megaKey = megaKey
@@ -311,6 +317,9 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         }
         if let token = cookieToken, !token.isEmpty {
             parts.append("-b \"accountToken=\(token)\"")
+        } else if let cookie = cookieHeader, !cookie.isEmpty {
+            let safeCookie = cookie.replacingOccurrences(of: "\"", with: "\\\"")
+            parts.append("-b \"\(safeCookie)\"")
         }
         if let ref = refererURL, !ref.isEmpty {
             parts.append("-e \"\(ref)\"")
@@ -325,6 +334,9 @@ struct ResolvedFileItem: Identifiable, Equatable, Codable {
         var parts = ["aria2c --async-dns=false --file-allocation=none -x \(connections) -s \(connections) -c"]
         if let token = cookieToken, !token.isEmpty {
             parts.append("--header=\"Cookie: accountToken=\(token)\"")
+        } else if let cookie = cookieHeader, !cookie.isEmpty {
+            let safeCookie = cookie.replacingOccurrences(of: "\"", with: "\\\"")
+            parts.append("--header=\"Cookie: \(safeCookie)\"")
         }
         if let ref = refererURL, !ref.isEmpty {
             parts.append("--referer=\"\(ref)\"")
