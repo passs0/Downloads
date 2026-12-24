@@ -1,3 +1,4 @@
+import DownloadsCore
 import AppKit
 import Foundation
 import SwiftUI

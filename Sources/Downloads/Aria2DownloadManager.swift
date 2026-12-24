@@ -1,3 +1,4 @@
+import DownloadsCore
 import CommonCrypto
 import Foundation
 

@@ -10,9 +10,19 @@ let package = Package(
         .executable(name: "Downloads", targets: ["Downloads"])
     ],
     targets: [
+        .target(
+            name: "DownloadsCore",
+            path: "Sources/DownloadsCore"
+        ),
         .executableTarget(
             name: "Downloads",
+            dependencies: ["DownloadsCore"],
             path: "Sources/Downloads"
+        ),
+        .testTarget(
+            name: "DownloadsCoreTests",
+            dependencies: ["DownloadsCore"],
+            path: "Tests/DownloadsCoreTests"
         )
     ]
 )
