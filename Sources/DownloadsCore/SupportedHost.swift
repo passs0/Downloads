@@ -29,6 +29,10 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
     case mocha = "Mocha"
     case mega = "MEGA"
     case uploadhaven = "UploadHaven"
+    case pillowcase = "Pillowcase"
+    case mixdrop = "Mixdrop"
+    case streamable = "Streamable"
+    case doodstream = "DoodStream"
     case unknown = "Unknown"
 
     public init(from decoder: Decoder) throws {
@@ -68,6 +72,10 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
         case .mocha: return "cup.and.saucer.fill"
         case .mega: return "m.circle.fill"
         case .uploadhaven: return "arrow.down.doc.fill"
+        case .pillowcase: return "headphones.circle.fill"
+        case .mixdrop: return "play.rectangle.fill"
+        case .streamable: return "video.circle.fill"
+        case .doodstream: return "film.circle.fill"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -101,6 +109,10 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
         case .mocha: return .brown
         case .mega: return .red
         case .uploadhaven: return .green
+        case .pillowcase: return .pink
+        case .mixdrop: return .orange
+        case .streamable: return .blue
+        case .doodstream: return .yellow
         case .unknown: return .secondary
         }
     }
@@ -134,6 +146,10 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
         case .mocha: return 8
         case .mega: return 1
         case .uploadhaven: return 4
+        case .pillowcase: return 8
+        case .mixdrop: return 8
+        case .streamable: return 8
+        case .doodstream: return 8
         case .unknown: return 4
         }
     }
@@ -167,6 +183,10 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
         case .mocha: return "Signed Mocha Turnstile Ticket Link"
         case .mega: return "AES-128-CTR Encrypted Stream (Decrypted Natively)"
         case .uploadhaven: return "Direct UploadHaven CDN Link"
+        case .pillowcase: return "Direct Pillowcase Audio CDN Link"
+        case .mixdrop: return "Direct Mixdrop MP4 Stream"
+        case .streamable: return "Direct Streamable MP4 CDN Link"
+        case .doodstream: return "Direct DoodStream Tokenized MP4 Link"
         case .unknown: return "Unsupported Host"
         }
     }
@@ -227,6 +247,22 @@ public enum SupportedHost: String, CaseIterable, Identifiable, Codable, Sendable
             return .filekeeper
         } else if lower.contains("mocha.my/") {
             return .mocha
+        } else if lower.contains("pillows.su/") || lower.contains("pillowcase.su/") {
+            return .pillowcase
+        } else if lower.contains("mixdrop.") || lower.contains("m1xdrop.") || lower.contains("mixdrp.") || lower.contains("mixdroop.") || lower.contains("mdy48tn97.com/") {
+            return .mixdrop
+        } else if lower.contains("streamable.com/") {
+            return .streamable
+        } else if lower.contains("doodstream.com/")
+            || lower.contains("dood.la/") || lower.contains("dood.ws/") || lower.contains("dood.sh/")
+            || lower.contains("dood.so/") || lower.contains("dood.pm/") || lower.contains("dood.wf/")
+            || lower.contains("dood.re/") || lower.contains("dood.yt/") || lower.contains("dood.to/")
+            || lower.contains("dood.cx/") || lower.contains("dood.li/") || lower.contains("dood.watch/")
+            || lower.contains("dood.stream/") || lower.contains("do0od.com/") || lower.contains("d0o0d.com/")
+            || lower.contains("d0000d.com/") || lower.contains("d000d.com/") || lower.contains("ds2play.com/")
+            || lower.contains("ds2video.com/") || lower.contains("myvidplay.com/") || lower.contains("vidply.com/")
+            || lower.contains("doply.net/") {
+            return .doodstream
         }
         return .unknown
     }
