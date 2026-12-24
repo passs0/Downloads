@@ -47,7 +47,7 @@
 
 ## Install
 
-Download **`downloads-v1.8.0.dmg`** from [Releases](https://github.com/passs0/downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
+Download **`downloads-v1.8.1.dmg`** from [Releases](https://github.com/passs0/downloads/releases/latest) and drag `Downloads.app` to `/Applications`.
 
 Requires `aria2` (`brew install aria2`). Optional: `unar` for `.rar`/`.7z` extraction.
 
