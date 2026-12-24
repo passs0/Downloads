@@ -1412,14 +1412,13 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 205, ideal: 225, max: 270)
         } detail: {
             ZStack {
-                VStack(spacing: 0) {
-                    AddLinkBarView(vm: vm)
-                    Divider()
-                    MainListAreaView(vm: vm)
-                    Divider()
-                    StatusBarView(vm: vm)
-                }
-                .background(Color(nsColor: .windowBackgroundColor))
+                MainListAreaView(vm: vm)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        AddLinkBarView(vm: vm)
+                    }
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        StatusBarView(vm: vm)
+                    }
 
                 if let banner = vm.statusBannerText {
                     VStack {
@@ -1434,14 +1433,14 @@ struct ContentView: View {
                         .padding(.vertical, 8)
                         .adaptiveGlassSurface(in: Capsule())
                         .shadow(color: .black.opacity(0.16), radius: 12, y: 4)
-                        .padding(.bottom, 42)
+                        .padding(.bottom, 46)
                     }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
             .inspector(isPresented: $vm.showInspector) {
                 FileDetailInspectorView(vm: vm, solver: solver)
-                    .inspectorColumnWidth(min: 295, ideal: 345, max: 450)
+                    .inspectorColumnWidth(min: 285, ideal: 330, max: 430)
             }
             .onReceive(NotificationCenter.default.publisher(for: .pasteAndResolve)) { _ in
                 vm.pasteAndResolveFromClipboard()
@@ -1476,7 +1475,7 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: .toggleInspector)) { _ in
                 vm.showInspector.toggle()
             }
-            .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Search files or links")
+            .searchable(text: $vm.searchText, placement: .toolbar, prompt: "Search")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button {
@@ -1679,74 +1678,80 @@ private struct AddLinkBarView: View {
         SupportedHost.detect(from: vm.urlInput)
     }
 
+    private var hasInput: Bool {
+        !vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Image(systemName: detectedHost == .unknown ? "link" : detectedHost.symbolName)
-                        .symbolRenderingMode(.hierarchical)
-                        .foregroundStyle(detectedHost == .unknown ? .secondary : detectedHost.accentColor)
-                        .frame(width: 16)
+                Image(systemName: detectedHost == .unknown ? "link" : detectedHost.symbolName)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(detectedHost == .unknown ? .secondary : detectedHost.accentColor)
+                    .frame(width: 16)
 
-                    TextField("Paste link to download…", text: $vm.urlInput)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 13))
-                        .focused($isFocused)
-                        .onSubmit {
-                            submitURL()
-                        }
+                TextField("Paste link to download…", text: $vm.urlInput)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
+                    .focused($isFocused)
+                    .onSubmit {
+                        submitURL()
+                    }
 
-                    if !vm.urlInput.isEmpty {
-                        if detectedHost != .unknown {
-                            Text(detectedHost.rawValue)
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(detectedHost.accentColor)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(detectedHost.accentColor.opacity(0.12), in: Capsule())
-                        }
-
-                        Button {
-                            vm.urlInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.tertiary)
-                        }
-                        .buttonStyle(.plain)
-                        .help("Clear link")
-                        .accessibilityLabel("Clear link")
+                if !vm.urlInput.isEmpty {
+                    if detectedHost != .unknown {
+                        Text(detectedHost.rawValue)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(detectedHost.accentColor)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(detectedHost.accentColor.opacity(0.12), in: Capsule())
                     }
 
                     Button {
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            vm.showPasswordField.toggle()
-                        }
+                        vm.urlInput = ""
                     } label: {
-                        Image(systemName: vm.showPasswordField ? "key.fill" : "key")
-                            .font(.system(size: 12))
-                            .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
-                            .frame(width: 22, height: 22)
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.tertiary)
                     }
                     .buttonStyle(.plain)
-                    .help("Optional password for protected Gofile folders")
-                    .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
+                    .help("Clear link")
+                    .accessibilityLabel("Clear link")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6.5)
-                .adaptiveGlassSurface(in: Capsule(), interactive: true)
-                .overlay(
-                    Capsule()
-                        .strokeBorder(isFocused ? Color.accentColor.opacity(0.6) : .clear, lineWidth: 1.5)
-                )
 
-                Button("Resolve") {
-                    submitURL()
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        vm.showPasswordField.toggle()
+                    }
+                } label: {
+                    Image(systemName: vm.showPasswordField ? "key.fill" : "key")
+                        .font(.system(size: 12))
+                        .foregroundStyle(vm.showPasswordField ? Color.accentColor : .secondary)
+                        .frame(width: 22, height: 22)
                 }
-                .adaptiveProminentButtonStyle()
-                .controlSize(.regular)
-                .disabled(vm.urlInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .keyboardShortcut(.return, modifiers: [.command])
+                .buttonStyle(.plain)
+                .help("Optional password for protected Gofile folders")
+                .accessibilityLabel(vm.showPasswordField ? "Hide link password" : "Enter link password")
+
+                if hasInput {
+                    Button("Resolve") {
+                        submitURL()
+                    }
+                    .adaptiveProminentButtonStyle()
+                    .controlSize(.small)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                    .transition(.scale(scale: 0.92).combined(with: .opacity))
+                }
             }
+            .padding(.leading, 14)
+            .padding(.trailing, hasInput ? 6 : 10)
+            .padding(.vertical, 6.5)
+            .adaptiveGlassSurface(in: Capsule(), interactive: true)
+            .overlay(
+                Capsule()
+                    .strokeBorder(isFocused ? Color.accentColor.opacity(0.45) : .clear, lineWidth: 1.25)
+            )
+            .animation(.easeInOut(duration: 0.15), value: hasInput)
 
             if vm.showPasswordField {
                 HStack(spacing: 8) {
@@ -1803,9 +1808,9 @@ private struct AddLinkBarView: View {
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
         .onReceive(NotificationCenter.default.publisher(for: .focusLinkField)) { _ in
             isFocused = true
         }
@@ -1881,9 +1886,9 @@ private struct StatusBarView: View {
             .buttonStyle(.plain)
             .help("Change download folder (\(vm.downloadDirectory.path))")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 5)
-        .background(.bar)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(.ultraThinMaterial)
     }
 }
 
@@ -2087,17 +2092,17 @@ private struct ResolvedFileRowView: View {
     private var isExpanded: Bool { vm.isGroupExpanded(groupKey) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 11) {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
                 Image(nsImage: item.finderIcon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 32, height: 32)
+                    .frame(width: 34, height: 34)
                     .opacity(isDone ? 0.55 : 1.0)
 
-                VStack(alignment: .leading, spacing: 2.5) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(item.fileName)
-                        .font(.system(size: 13, weight: isDone ? .regular : .medium))
+                        .font(.system(size: 13.5, weight: isDone ? .regular : .medium))
                         .foregroundStyle(isDone ? .secondary : .primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -2105,7 +2110,7 @@ private struct ResolvedFileRowView: View {
                     switch item.status {
                     case .queued:
                         Text("Queued…")
-                            .font(.system(size: 11.5))
+                            .font(.system(size: 12))
                             .foregroundStyle(.secondary)
 
                     case .resolving(let step):
@@ -2113,7 +2118,7 @@ private struct ResolvedFileRowView: View {
                             ProgressView()
                                 .controlSize(.small)
                             Text(step)
-                                .font(.system(size: 11.5))
+                                .font(.system(size: 12))
                                 .foregroundStyle(.secondary)
                         }
 
@@ -2123,26 +2128,26 @@ private struct ResolvedFileRowView: View {
                                 if isDone {
                                     Image(systemName: "checkmark.circle.fill")
                                         .font(.system(size: 10.5))
-                                        .foregroundStyle(.green.opacity(0.75))
+                                        .foregroundStyle(.green.opacity(0.8))
                                 }
 
                                 Text(item.sizeText)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 12))
                                     .monospacedDigit()
                                     .foregroundStyle(.secondary)
 
-                                Text("•")
+                                Text("·")
                                     .foregroundStyle(.quaternary)
 
                                 Text(item.host.rawValue)
-                                    .font(.system(size: 11.5))
+                                    .font(.system(size: 12))
                                     .foregroundStyle(.secondary)
 
                                 if !item.archiveEntries.isEmpty {
-                                    Text("•")
+                                    Text("·")
                                         .foregroundStyle(.quaternary)
                                     Text("\(item.archiveEntries.count) files")
-                                        .font(.system(size: 11.5))
+                                        .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -2154,15 +2159,15 @@ private struct ResolvedFileRowView: View {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.red)
                                 .font(.system(size: 10.5))
-                            Text("\(item.host.rawValue) • \(error)")
-                                .font(.system(size: 11.5))
+                            Text("\(item.host.rawValue) · \(error)")
+                                .font(.system(size: 12))
                                 .foregroundStyle(.red)
                                 .lineLimit(1)
                         }
                     }
                 }
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 10)
 
                 if mirrors.count > 1 {
                     Button {
@@ -2170,7 +2175,7 @@ private struct ResolvedFileRowView: View {
                             vm.toggleGroupExpanded(groupKey)
                         }
                     } label: {
-                        HStack(spacing: 3.5) {
+                        HStack(spacing: 4) {
                             Text("\(mirrors.count) mirrors")
                                 .font(.system(size: 11, weight: .medium))
                                 .monospacedDigit()
@@ -2182,7 +2187,7 @@ private struct ResolvedFileRowView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(
-                            (isExpanded ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.05)),
+                            (isExpanded ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.04)),
                             in: Capsule()
                         )
                     }
@@ -2195,8 +2200,8 @@ private struct ResolvedFileRowView: View {
 
             downloadProgressSection
         }
-        .padding(.vertical, 5)
-        .frame(minHeight: 44, alignment: .center)
+        .padding(.vertical, 7)
+        .frame(minHeight: 48, alignment: .center)
         .fixedSize(horizontal: false, vertical: true)
         .onHover { hovering in
             isHovered = hovering
@@ -2213,8 +2218,8 @@ private struct ResolvedFileRowView: View {
                         vm.startDownload(for: item)
                     } label: {
                         Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 17))
-                            .foregroundStyle(isHovered ? .primary : .secondary)
+                            .font(.system(size: 16.5))
+                            .foregroundStyle(isHovered ? Color.primary : Color.secondary.opacity(0.55))
                     }
                     .buttonStyle(.plain)
                     .help("Download (\(item.effectiveThreads)× threads)")
@@ -2334,11 +2339,12 @@ private struct ResolvedFileRowView: View {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 15))
                         .foregroundStyle(.secondary)
-                        .opacity(isHovered ? 1 : 0)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .frame(width: 20, height: 20)
+                .opacity(isHovered ? 1 : 0)
+                .allowsHitTesting(isHovered)
                 .help("More Actions")
                 .accessibilityLabel("More Actions")
             } else if item.status.isFailed {
@@ -2499,14 +2505,10 @@ private struct MirrorSubRowView: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 5)
+        .padding(.vertical, 5.5)
         .background(
             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(isSelectedMirror ? Color.accentColor.opacity(0.1) : (isHovered ? Color.primary.opacity(0.05) : Color.primary.opacity(0.02)))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .strokeBorder(isSelectedMirror ? Color.accentColor.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.22), lineWidth: 0.6)
+                .fill(isSelectedMirror ? Color.accentColor.opacity(0.09) : (isHovered ? Color.primary.opacity(0.04) : .clear))
         )
         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         .onHover { hovering in
@@ -2559,7 +2561,7 @@ private struct FileDetailInspectorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 let multiSelected = vm.selectedItems
                 if multiSelected.count > 1 {
                     multiSelectionInspector(multiSelected)
@@ -2574,7 +2576,7 @@ private struct FileDetailInspectorView: View {
                     .padding(.top, 56)
                 }
             }
-            .padding(14)
+            .padding(16)
         }
     }
 
@@ -2779,34 +2781,49 @@ private struct FileDetailInspectorView: View {
 
             // Links & CLI Commands Card
             VStack(alignment: .leading, spacing: 10) {
-                sectionHeader("Links & Commands")
+                sectionHeader("Links")
 
                 copyableURLRow(label: "Direct", value: item.directURL, copyLabel: "Copied direct link")
-                copyableURLRow(label: "Source", value: item.sourceURL, copyLabel: "Copied source URL")
+                copyableURLRow(
+                    label: "Source",
+                    value: item.sourceURL,
+                    copyLabel: "Copied source URL",
+                    openURL: URL(string: item.sourceURL)
+                )
 
-                Divider()
-                    .opacity(0.6)
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                HStack(spacing: 8) {
                     commandButton("Copy Link", systemImage: "doc.on.doc") {
                         vm.copyToClipboard(item.directURL, label: "Copied direct link")
                     }
-                    commandButton("Copy aria2c", systemImage: "bolt.horizontal") {
-                        vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
-                    }
-                    commandButton("Copy curl", systemImage: "terminal") {
-                        vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
-                    }
-                    if let tok = item.cookieToken {
-                        commandButton("Copy Cookie", systemImage: "key") {
-                            vm.copyToClipboard("accountToken=\(tok)", label: "Copied accountToken cookie")
+
+                    Menu {
+                        Button {
+                            vm.copyToClipboard(item.aria2Command, label: "Copied aria2c command")
+                        } label: {
+                            Label("Copy aria2c Command", systemImage: "bolt.horizontal")
                         }
-                    } else if let sourceURL = URL(string: item.sourceURL) {
-                        commandButton("Open Source", systemImage: "safari") {
-                            NSWorkspace.shared.open(sourceURL)
+                        Button {
+                            vm.copyToClipboard(item.curlCommand, label: "Copied curl command")
+                        } label: {
+                            Label("Copy curl Command", systemImage: "terminal")
                         }
+                        if let tok = item.cookieToken {
+                            Divider()
+                            Button {
+                                vm.copyToClipboard("accountToken=\(tok)", label: "Copied accountToken cookie")
+                            } label: {
+                                Label("Copy Gofile Cookie", systemImage: "key")
+                            }
+                        }
+                    } label: {
+                        Label("CLI Command", systemImage: "terminal")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .frame(maxWidth: .infinity)
                     }
+                    .adaptiveSecondaryButtonStyle()
+                    .controlSize(.small)
                 }
+                .padding(.top, 2)
             }
             .inspectorCard()
 
@@ -3095,11 +3112,7 @@ private struct FileDetailInspectorView: View {
                         .padding(.vertical, 6)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isActive ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.03))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(isActive ? Color.accentColor.opacity(0.32) : .clear, lineWidth: 0.75)
+                                .fill(isActive ? Color.accentColor.opacity(0.11) : Color.primary.opacity(0.025))
                         )
                     }
                     .buttonStyle(.plain)
@@ -3117,20 +3130,33 @@ private struct FileDetailInspectorView: View {
             .textCase(nil)
     }
 
-    private func copyableURLRow(label: String, value: String, copyLabel: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+    private func copyableURLRow(label: String, value: String, copyLabel: String, openURL: URL? = nil) -> some View {
+        HStack(alignment: .center, spacing: 6) {
             Text(label)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
-                .frame(width: 46, alignment: .trailing)
+                .frame(width: 44, alignment: .trailing)
 
             Text(value)
                 .font(.system(size: 10.5, design: .monospaced))
-                .foregroundStyle(.primary.opacity(0.9))
-                .lineLimit(2)
+                .foregroundStyle(.primary.opacity(0.88))
+                .lineLimit(1)
                 .truncationMode(.middle)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let openURL {
+                Button {
+                    NSWorkspace.shared.open(openURL)
+                } label: {
+                    Image(systemName: "arrow.up.forward.square")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 20, height: 20)
+                }
+                .buttonStyle(.borderless)
+                .help("Open source URL in browser")
+            }
 
             copyIconButton(value, label: copyLabel, help: "Copy \(label.lowercased()) URL")
         }

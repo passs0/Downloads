@@ -44,45 +44,34 @@ extension View {
         }
     }
 
-    /// Grouped card container for inspector sections matching macOS System Settings / Finder style.
+    /// Clean borderless grouped surface for inspector sections.
     func inspectorCard(padding: CGFloat = 12) -> some View {
         self
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                Color(nsColor: .controlBackgroundColor).opacity(0.55),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.38), lineWidth: 0.6)
+                Color.primary.opacity(0.035),
+                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
     }
 }
 
-/// Small, consistently sized capability tag that aligns cleanly in trailing columns.
+/// Quiet, scannable capability indicator that aligns cleanly in trailing columns.
 struct CapabilityTag: View {
     let capability: ResumabilityCapability
     var compact: Bool = false
 
     var body: some View {
-        HStack(spacing: 3.5) {
+        HStack(spacing: 5) {
             Circle()
                 .fill(capability.badgeColor)
                 .frame(width: 5.5, height: 5.5)
             Text(capability.shortLabel)
-                .font(.system(size: compact ? 10 : 10.5, weight: .medium))
+                .font(.system(size: compact ? 10.5 : 11, weight: .medium))
                 .monospacedDigit()
-                .foregroundStyle(capability.badgeColor)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2.5)
-        .background(capability.badgeColor.opacity(0.11), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(capability.badgeColor.opacity(0.18), lineWidth: 0.5)
-        )
         .help(capability.detailedDescription)
     }
 }
@@ -95,14 +84,10 @@ struct StatusPill: View {
 
     var body: some View {
         Label(title, systemImage: symbol)
-            .font(.system(size: 10.5, weight: .semibold))
+            .font(.system(size: 11, weight: .medium))
             .foregroundStyle(color)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 2.5)
-            .background(color.opacity(0.12), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(color.opacity(0.2), lineWidth: 0.5)
-            )
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .background(color.opacity(0.11), in: Capsule())
     }
 }

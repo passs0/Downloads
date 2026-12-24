@@ -10,10 +10,22 @@ mkdir -p "$APP_DIR/Contents/MacOS"
 mkdir -p "$APP_DIR/Contents/Resources"
 
 ARCH=$(uname -m)
+mkdir -p build/core
+swiftc -Osize \
+    -whole-module-optimization \
+    -parse-as-library \
+    -emit-module -emit-module-path build/core/DownloadsCore.swiftmodule \
+    -module-name DownloadsCore \
+    -c Sources/DownloadsCore/*.swift \
+    -target "${ARCH}-apple-macos14.0" \
+    -o build/core/DownloadsCore.o
+
 swiftc -Osize \
     -whole-module-optimization \
     -Xlinker -dead_strip \
     -target "${ARCH}-apple-macos14.0" \
+    -I build/core \
+    build/core/DownloadsCore.o \
     Sources/Downloads/*.swift \
     -framework WebKit \
     -framework AppKit \
@@ -47,9 +59,9 @@ cat > "$APP_DIR/Contents/Info.plist" << 'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6.0</string>
+    <string>1.7.0</string>
     <key>CFBundleVersion</key>
-    <string>1.6.0</string>
+    <string>1.7.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
